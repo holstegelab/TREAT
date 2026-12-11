@@ -48,7 +48,7 @@ plotAnal = subp.add_parser('plot', help='Plot TR in VCF file', description='Visu
 # bed file
 readAnal.add_argument('-b', '--bed', required=True, help='BED file with the regions(s) to look at. Header is not required but if present, it must start with #.')
 # input bam file(s)
-readAnal.add_argument('-i', '--inBam', required=True, help='BAM file to be used as input. A directory can be provided, in which case all BAM files in the directory will be used.')
+readAnal.add_argument('-i', '--inBam', required=True, help='BAM or CRAM file(s) to be used as input: one file, a comma-separated list, or a directory (all .bam and .cram files in it). Files must be indexed. CRAM files are decoded with the reference given with --ref.')
 # output directory
 readAnal.add_argument('-o', '--outDir', required=True, help='Output directory where to place outputs. If the directory exists, will add files there, otherwise the directory will be created.')
 # reference genome
@@ -81,7 +81,7 @@ readAnal.add_argument('-rawSeq', '--rawSequences', type = str, help = 'True/Fals
 # bed file
 asseAnal.add_argument('-b', '--bed', required=True, help='BED file with the regions(s) to look at. Header is not required but if present, it must start with #.')
 # input bam file(s)
-asseAnal.add_argument('-i', '--inBam', required=True, help='BAM file to be used as input. A directory can be provided, in which case all BAM files in the directory will be used.')
+asseAnal.add_argument('-i', '--inBam', required=True, help='BAM or CRAM file(s) to be used as input: one file, a comma-separated list, or a directory (all .bam and .cram files in it). Files must be indexed. CRAM files are decoded with the reference given with --ref.')
 # output directory
 asseAnal.add_argument('-o', '--outDir', help='Output directory where to place outputs. If the directory exists, will add files there, otherwise the directory will be created.')
 # reference genome

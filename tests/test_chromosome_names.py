@@ -64,7 +64,7 @@ class ChromosomeNamesTest(unittest.TestCase):
                     self.assertEqual(Path(corrected).read_text(), chrom + '\t41\t100\n')
                     self.assertEqual(bed_path.read_text(), supplied + '\t41\t100\n')
                     validateChromosomes(bed, [bam], ref)
-                extracted = reads.samtoolsExtract(corrected, bam, str(self.root), 'tmp_' + chrom + '.bam')
+                extracted = reads.samtoolsExtract(corrected, bam, str(self.root), 'tmp_' + chrom + '.bam', ref)
                 with pysam.AlignmentFile(extracted, 'rb') as result:
                     self.assertEqual(sum(1 for _ in result), 4)
                 # read-based: anchor base + BED interval, length without the anchor

@@ -18,6 +18,7 @@ import pyfaidx
 import pytrf
 import subprocess
 from chromosome_names import resolveChromosomes
+from alignment_inputs import check_alignments, describe, extract_targets, find_alignments, is_cram, padded_bed, run, sample_name
 from vcf_utils import FORMAT_FIELD, anchored, info_field, is_missing, missing_sample_field, parse_region, sample_field, sample_name_map, write_vcf
 
 ### FUNCTIONS TO CHECK DIRECTORIES AND FILES
@@ -82,22 +83,18 @@ def checkOutDir(out_dir):
 
 # Function to check bam file(s) - OK
 def checkBAM(bam_dir):
+    # BAM or CRAM file(s): a single file, a comma-separated list, or a directory
     try:
-        if bam_dir[-1] == '/':
-            bam_dir = bam_dir[:-1]
-        if os.path.isdir(bam_dir) == True:              # in case a directory was submitted
-            all_bams = [x.rstrip()for x in list(os.popen('ls %s/*bam' %(bam_dir)))]
-            print("** BAM file(s): found directory with %s bam" %(len(all_bams)))
-        elif os.path.isfile(bam_dir) == True:           # in case is a single bam file
-            print("** BAM file(s): found single bam")
-            all_bams = [bam_dir]
-        elif ',' in bam_dir:                            # in case there is a comma-separated list of bams
-            all_bams = bam_dir.split(',')
-            print("** BAM file(s): found %s bam" %(len(all_bams)))
-        return all_bams
-    except:
-        print("\n!!! Input BAM file is missing or wrongly formatted. Make sure to provide a genuine BAM file.\nExecution halted.")
+        all_bams = find_alignments(bam_dir)
+    except ValueError as error:
+        print("\n!!! %s\nExecution halted." %(error))
+        sys.exit(1)
+    errors = check_alignments(all_bams)
+    if errors:
+        print("\n!!! Problem with the input BAM/CRAM file(s):\n%s\nExecution halted." %('\n'.join(errors)))
         sys.exit(1)  # Exit the script with a non-zero status code
+    print(describe(all_bams))
+    return all_bams
 
 # Function to create Log file - OK
 def createLogAsm(inBam, bed_dir, outDir, ref, window, cpu, windowAss, ploidy, software, omitNonSpanning, otterMaxCov, otterCovFrac, otterMinSim):
@@ -221,11 +218,13 @@ def otterPipeline_opt(outDir, cpu, ref, bed_dir, inBam, count_reg, windowAss, wi
     print('** Assembler: otter')
     # create directory for outputs
     os.system('mkdir %s/otter_local_asm' %(outDir))
+    # otter reads BAM only: for CRAM input, extract the reads around the target regions to temporary BAM files
+    otter_inputs = prepareOtterInputs(inBam, bed_dir, outDir, ref, windowAss, cpu)
     # run local assembly in multiprocessing -- optimized
     otter_start_time = time.time()
     pool = multiprocessing.Pool(processes=cpu)
     otter_fun = partial(assembly_otter_opt, output_directory = outDir, ref_fasta = ref, bed_file = bed_dir, number_threads = cpu, windowAss = windowAss, omitNonSpanning = omitNonSpanning, otterMaxCov = otterMaxCov, otterCovFrac = otterCovFrac, otterMinSim = otterMinSim, ploidy = ploidy)
-    extract_results = pool.map(otter_fun, inBam)
+    extract_results = pool.map(otter_fun, otter_inputs)
     pool.close()
     otter_end_time = time.time()
     time_otter = otter_end_time - otter_start_time
@@ -264,6 +263,23 @@ def otterPipeline_opt(outDir, cpu, ref, bed_dir, inBam, count_reg, windowAss, wi
     print('*** Annotation took %s seconds\t\t\t\t\t\t\t\t\t\t\t\t' %(round(time_annot, 0)))
     return df_all
 
+# Function to give otter a BAM file for every input: CRAM files are reduced to the reads around the target regions - OK
+def prepareOtterInputs(inBam, bed_dir, outDir, ref, windowAss, cpu):
+    if not any(is_cram(x) for x in inBam):
+        return list(inBam)
+    extract_dir = '%s/cram_extract' %(outDir)
+    os.makedirs(extract_dir, exist_ok=True)
+    # include the reads overlapping the flanks used by otter
+    bed_padded = padded_bed(bed_dir, '%s/targets_padded.bed' %(extract_dir), windowAss)
+    otter_inputs = []
+    for x in inBam:
+        if is_cram(x):
+            print('** Extracting target reads from CRAM %s' %(x))
+            otter_inputs.append(extract_targets(x, bed_padded, extract_dir, ref, cpu))
+        else:
+            otter_inputs.append(x)
+    return otter_inputs
+
 # Measure the distance in the reference genome - OK
 def measureDistance_reference_opt(x, ref, w):
     distances = []
@@ -294,6 +310,7 @@ def removeTemp(outDir):
     # then remove the folders
     #os.system('rm -rf %s/otter_local_asm' %(outDir))
     os.system('rm -rf %s/trf_reads' %(outDir))
+    os.system('rm -rf %s/cram_extract' %(outDir))
 
 ### FUNCTIONS FOR HAPLOTYPING
 # Function that guides haplotyping - OK
@@ -347,7 +364,7 @@ def haplotyping_steps_opt(data, n_cpu, type, outDir, inBam, sample_names = None)
         data_final = data_sample_ok
     # prepare data for output
     # Keep every input sample and target, even when otter produced no assembly.
-    all_samples = list(dict.fromkeys(os.path.basename(bam).replace('.bam', '') for bam in inBam))
+    all_samples = list(dict.fromkeys(sample_name(bam) for bam in inBam))
     all_regions = list(reference_motif_dic)
     # divide in n chunks where n is th enumber of cores
     prepare_start_time = time.time()

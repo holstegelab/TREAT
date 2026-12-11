@@ -37,7 +37,7 @@ except ValueError as error:
 # 2. Extract sequence of interest
 ts = time.time()
 # 2.1 Extract reads using samtools
-temp_bams, temp_beds = extractRead(inBam, bed_dir, outDir, cpu, count_reg)
+temp_bams, temp_beds = extractRead(inBam, bed_dir, outDir, cpu, count_reg, ref)
 # 2.2 Parse output and get sequences
 pool = multiprocessing.Pool(processes=cpu)
 extract_fun = partial(distributeExtraction, bed = bed, window = window)

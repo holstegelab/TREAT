@@ -52,7 +52,7 @@ To run **TREAT** using the **Docker** image, options are:
 To run **TREAT**, you need:
 - **TREAT** correctly installed and working in your system
 - the target regions of interest in the form of a BED file. Please see BED file specifications [here](https://genome.ucsc.edu/FAQ/FAQformat.html#format1). Coordinates follow the BED convention: 0-based start, end exclusive (the region `chr4 100 158` is 58 bp long)
-- the target genomes in the form of aligned BAM file(s). Please see BAM file specifications [here](https://genome.ucsc.edu/goldenPath/help/bam.html)
+- the target genomes in the form of aligned and indexed BAM or CRAM file(s). Please see BAM file specifications [here](https://genome.ucsc.edu/goldenPath/help/bam.html) and CRAM specifications [here](https://samtools.github.io/hts-specs/CRAMv3.pdf). CRAM files are decoded with the reference genome given with `--ref`, which must be the one used to create them
 - the reference genomes that was used to align genomes, in the form of a FASTA file. Please see FASTA file specifications [here](https://www.ncbi.nlm.nih.gov/genbank/fastaformat/). GRCh38 is available [here](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/)
 
 ## What do you get as output
@@ -108,6 +108,8 @@ Same as for the `reads` analysis.
 - `-oms / --otterMinSim`: minimum similarity during otter realignment. Default is 0.9.
 - `-n / --sampleName`: sample name(s) to use in the VCF instead of the BAM file name(s), comma-separated in the same order as the BAM files.
 
+otter reads BAM files only. For CRAM input, TREAT first extracts the reads overlapping the target regions (extended by `--windowAssembly`) into temporary BAM files, which are removed at the end of the run. This takes little space for targeted catalogs, but for very large catalogs the temporary files approach the size of a BAM copy.
+
 `--HaploDev`, `--minimumSupport`, and `--minimumCoverage` are not accepted in assembly mode. Assembly support decisions are handled by otter. Samples and regions without an assembled sequence are retained in the VCF with sample QC `NO_ASSEMBLY` and missing allele fields. An otter command failure stops the run instead of being treated as a missing assembly.
 
 ## Reads analysis
@@ -119,7 +121,7 @@ The `reads` analysis take advantage of all sequencing reads aligning to the targ
 
 ### Required parameters
 - `-b / --bed`: the target regions encoded in a BED file
-- `-i / --inBam`: the targer genomes encoded in a BAM file. Multiple comma-separated BAM files can be used. If a folder is provided, all BAM files in the folder will be used.
+- `-i / --inBam`: the target genomes encoded in BAM or CRAM files (indexed). Multiple comma-separated files can be used, and BAM and CRAM can be mixed. If a folder is provided, all `.bam` and `.cram` files in the folder will be used. Sample names are the file names without `.bam`/`.cram`, unless `--sampleName` is used.
 - `-o / --outDir`: directory where output files will be placed. The output directory must NOT be present. TREAT will automatically create it.
 - `-r / --ref`: the reference genome encoded in a FASTA file.
 

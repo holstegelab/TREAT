@@ -20,6 +20,7 @@ import warnings
 import gzip
 import subprocess
 from chromosome_names import resolveChromosomes
+from alignment_inputs import check_alignments, describe, extract_targets, find_alignments, is_cram, padded_bed, run, sample_name
 from vcf_utils import FORMAT_FIELD, info_field, is_missing, missing_sample_field, parse_region, sample_field, sample_name_map, write_vcf
 
 ##########################################################
@@ -86,22 +87,18 @@ def checkOutDir(out_dir):
 
 # Check bam file(s)
 def checkBAM(bam_dir):
+    # BAM or CRAM file(s): a single file, a comma-separated list, or a directory
     try:
-        if bam_dir[-1] == '/':
-            bam_dir = bam_dir[:-1]
-        if os.path.isdir(bam_dir) == True:              # in case a directory was submitted
-            all_bams = [x.rstrip()for x in list(os.popen('ls %s/*bam' %(bam_dir)))]
-            print("** BAM file(s): found directory with %s bam" %(len(all_bams)))
-        elif os.path.isfile(bam_dir) == True:           # in case is a single bam file
-            print("** BAM file(s): found single bam")
-            all_bams = [bam_dir]
-        elif ',' in bam_dir:                            # in case there is a comma-separated list of bams
-            all_bams = bam_dir.split(',')
-            print("** BAM file(s): found %s bam" %(len(all_bams)))
-        return all_bams
-    except:
-        print("\n!!! Input BAM file is missing or wrongly formatted. Make sure to provide a genuine BAM file.\nExecution halted.")
+        all_bams = find_alignments(bam_dir)
+    except ValueError as error:
+        print("\n!!! %s\nExecution halted." %(error))
+        sys.exit(1)
+    errors = check_alignments(all_bams)
+    if errors:
+        print("\n!!! Problem with the input BAM/CRAM file(s):\n%s\nExecution halted." %('\n'.join(errors)))
         sys.exit(1)  # Exit the script with a non-zero status code
+    print(describe(all_bams))
+    return all_bams
 
 # Function to create Log file -- Reads analysis
 def createLogReads(inBam, bed_dir, outDir, ref, window, cpu, phasingData, mappingSNP, HaploDev, minimumSupport, minimumCoverage, maxClippedFraction=0.20):
@@ -156,16 +153,14 @@ def createLogAsm(inBam, bed_dir, outDir, ref, window, cpu, windowAss, ploidy, so
 ###### FUNCTIONS FOR READS ANALYSIS
 ### FUNCTIONS TO EXTRACT READS AND SEQUENCES
 # Function to extract reads using multiple processors
-def samtoolsExtract(x, bam, out_dir, temp_name):
+def samtoolsExtract(x, bam, out_dir, temp_name, ref):
     # combine temporary name with the splitted bed name
     bed_ext = x.split('_bed.')[-1]
     temp_name = '%s/%s.%s' %(out_dir, bed_ext, temp_name)
-    # define command for the extraction
-    cmd = 'samtools view -M -b -L %s %s > %s' %(x, bam, temp_name)
-    os.system(cmd)
+    # extract the reads to a temporary BAM: the reference is needed to decode CRAM input
+    run(['samtools', 'view', '-M', '-b', '-L', x, '-T', ref, '-o', temp_name, bam])
     # and index
-    cmd = 'samtools index %s' %(temp_name)
-    os.system(cmd)
+    run(['samtools', 'index', temp_name])
     return temp_name
 
 # Function to split bed file in n bed files
@@ -181,17 +176,17 @@ def splitBed(bed_dir, n, outDir, count_reg):
     return tmp_beds
 
 # Extract reads of interest to temporary BAM files
-def extractRead(bam_dir, bed_dir, out_dir, cpu, count_reg):
+def extractRead(bam_dir, bed_dir, out_dir, cpu, count_reg, ref):
     # first split the bed files in n smaller bed depending on the cpu number
     split_beds = splitBed(bed_dir, cpu, out_dir, count_reg)
     # make list of temporary outputs
     temp_bams = []
     for bam in bam_dir:
-        # define temporary name
-        temp_name = 'tmp_' + os.path.basename(bam)
+        # define temporary name: always a BAM, named after the sample (BAM or CRAM input)
+        temp_name = 'tmp_' + sample_name(bam) + '.bam'
         # define command to extract in MP for each of the splitted bed files
         pool = multiprocessing.Pool(processes=cpu)
-        extract_fun = partial(samtoolsExtract, bam = bam, out_dir = out_dir, temp_name = temp_name)
+        extract_fun = partial(samtoolsExtract, bam = bam, out_dir = out_dir, temp_name = temp_name, ref = ref)
         extract_results = pool.map(extract_fun, split_beds)
         pool.close()
         # append temporary names
