@@ -20,6 +20,7 @@ import warnings
 import gzip
 import subprocess
 from chromosome_names import resolveChromosomes
+from vcf_utils import FORMAT_FIELD, info_field, is_missing, missing_sample_field, parse_region, sample_field, sample_name_map, write_vcf
 
 ##########################################################
 ###### COMMON BASIC FUNCTIONS TO READS AND ASSEMBLY ANALYSIS
@@ -241,15 +242,17 @@ def findPositionOfInterestWhile(cigar, region_start, region_end, ref_start, ref_
         else:
             print("!!! Unknown term in cigar string --> %s" % (x))
             break
-        # Then check if we reached the start/end position without padding
+        # Then check if we reached the start/end position without padding. BED coordinates are 0-based, end exclusive:
+        # the sequence starts at the base preceding the interval (the VCF anchor base), so that insertions aligned just
+        # before the interval are kept, and ends with the last base of the interval. Lengths exclude the anchor base.
         if pos_interest == 0 and counter_ref == (positions_of_interest-1):
             pos_interest = counter_raw
-        if pos_interest_end == 0 and counter_ref == (positions_of_interest_end-1):
+        if pos_interest_end == 0 and counter_ref == positions_of_interest_end:
             pos_interest_end = counter_raw
         # Then check if we reached the start/end position with padding
         if pos_interest_padd == 0 and counter_ref == (positions_of_interest_with_padding-1):
             pos_interest_padd = counter_raw_padd
-        if pos_interest_padd_end == 0 and counter_ref == (positions_of_interest_with_padding_end-1):
+        if pos_interest_padd_end == 0 and counter_ref == positions_of_interest_with_padding_end:
             pos_interest_padd_end = counter_raw_padd
         # Finally check if we need to loop again
         if 0 in [pos_interest, pos_interest_end, pos_interest_padd, pos_interest_padd_end]:
@@ -284,7 +287,8 @@ def getSequenceInterval(regions_overlapping, tags, is_secondary, is_supplementar
             pos_interest, pos_interest_end, pos_interest_padd, pos_interest_padd_end = findPositionOfInterestWhile(cigartuples, start, end, ref_start, ref_end, window)
             # then extract sequence
             sequence_interest = str(query_sequence)[pos_interest : pos_interest_end]
-            sequence_interest_len = len(sequence_interest)
+            # the sequence starts with the anchor base, which is not part of the region
+            sequence_interest_len = max(len(sequence_interest) - 1, 0)
             sequence_interest_with_padding = str(query_sequence)[pos_interest_padd : pos_interest_padd_end]
             sequence_interest_with_padding_len = len(sequence_interest_with_padding)
             # save info
@@ -350,6 +354,8 @@ def distributeExtraction(x, bed, window):
 # Measure the distance in the reference genome
 def measureDistance_reference(bed_file, window, ref, output_directory):    
     # sequence with paddings
+    # BED (0-based start, end exclusive) to samtools region (1-based, inclusive): the BED start as 1-based position is the
+    # base preceding the interval (anchor base), so the sequence is [anchor, interval] plus the window on each side
     awk_command = """awk '{print $1":"$2-%s"-"$3+%s}' %s > %s_reformatted.txt""" %(window, window, bed_file, bed_file)
     os.system(awk_command)
     sequence_in_reference_with_padding = [x.rstrip() for x in list(os.popen('samtools faidx -r %s_reformatted.txt %s' %(bed_file, ref)))]        # sequence without padding
@@ -361,9 +367,9 @@ def measureDistance_reference(bed_file, window, ref, output_directory):
         x = sequence_in_reference_with_padding[i]
         if x.startswith('>'):
             if total_sequence != '':
-                sequence_with_paddings, sequence = total_sequence, total_sequence[window:-window]
+                sequence_with_paddings, sequence = total_sequence, total_sequence[window:len(total_sequence) - window]
                 total_sequence = ''
-                distances.append(['reference', region, 'reference', 'NA', 'NA', 'NA', sequence, sequence_with_paddings, len(sequence), len(sequence_with_paddings)])
+                distances.append(['reference', region, 'reference', 'NA', 'NA', 'NA', sequence, sequence_with_paddings, max(len(sequence) - 1, 0), len(sequence_with_paddings)])
             chrom = x.replace('>', '').split(':')[0]
             start = int(x.replace('>', '').split(':')[1].split('-')[0])
             end = int(x.replace('>', '').split(':')[1].split('-')[1])
@@ -373,8 +379,8 @@ def measureDistance_reference(bed_file, window, ref, output_directory):
             total_sequence = total_sequence + x
             i += 1
     # add last element
-    sequence_with_paddings, sequence = total_sequence, total_sequence[window:-window]
-    distances.append(['reference', region, 'reference', 'NA', 'NA', 'NA', sequence, sequence_with_paddings, len(sequence), len(sequence_with_paddings)])
+    sequence_with_paddings, sequence = total_sequence, total_sequence[window:len(total_sequence) - window]
+    distances.append(['reference', region, 'reference', 'NA', 'NA', 'NA', sequence, sequence_with_paddings, max(len(sequence) - 1, 0), len(sequence_with_paddings)])
     # then we write the fasta
     outfasta = '%s/reference_%s.fa' %(output_directory, bed_file.split('.')[-1])
     writeFastaTRF(distances, outfasta)
@@ -588,7 +594,7 @@ def combine_data_afterPhasing(outDir):
 
 # FUNCTIONS FOR HAPLOTYPING
 # main function that guides haplotyping
-def haplotyping_steps(data, n_cpu, thr_mad, min_support, type, outDir, all_clipping_df, inBam, maxClippedFraction=0.20):
+def haplotyping_steps(data, n_cpu, thr_mad, min_support, type, outDir, all_clipping_df, inBam, maxClippedFraction=0.20, sample_names=None):
     # STEP 1 IS TO ADJUST THE DATA BEFORE WE START
     data['START_TRF'] = pd.to_numeric(data['START_TRF'], errors='coerce')
     data['END_TRF'] = pd.to_numeric(data['END_TRF'], errors='coerce')
@@ -651,7 +657,19 @@ def haplotyping_steps(data, n_cpu, thr_mad, min_support, type, outDir, all_clipp
         pool.close()
         sample_res.append(haplo_results)
     # STEP 7 IS TO COMPOSE THE OUTPUTS: VCF AND SEQUENCES
-    df_vcf = pd.DataFrame([x[0] for x in sample_res[0]], columns=['#CHROM', 'POS', 'ID', 'REF', 'ALT', 'QUAL', 'FILTER', 'INFO', 'FORMAT', all_samples[0]])
+    # combine the records of all samples: one record per region, missing samples get an empty genotype
+    records = {}
+    for i, sample in enumerate(sample_res):
+        for region in sample:
+            record = region[0]
+            if record[2] not in records:
+                records[record[2]] = record[:9] + [missing_sample_field('LOW_COVERAGE', [0, 0])] * len(all_samples)
+            records[record[2]][9 + i] = record[9]
+    # regions without any read in any sample are reported as well
+    for r in reference_motif_dic:
+        if r not in records:
+            records[r] = failedRecord(r, reference_motif_dic, 'LOW_COVERAGE', 0)[:9] + [missing_sample_field('LOW_COVERAGE', [0, 0])] * len(all_samples)
+    vcf_records = list(records.values())
     df_seq = pd.DataFrame([x for y in sample_res[0] for x in y[1]], columns=['READ_NAME', 'HAPLOTAG', 'REGION', 'PASSES', 'READ_QUALITY', 'LEN_SEQUENCE_FOR_TRF', 'START_TRF', 'END_TRF', 'type', 'SAMPLE_NAME', 'POLISHED_HAPLO', 'DEPTH', 'CONSENSUS_MOTIF', 'CONSENSUS_MOTIF_COPIES', 'MOTIF_REF', 'REFERENCE_MOTIF_COPIES', 'SEQUENCE_WITH_PADDINGS', 'SEQUENCE_FOR_TRF'])
     # and the raw output
     raw_seq_list = []
@@ -665,21 +683,15 @@ def haplotyping_steps(data, n_cpu, thr_mad, min_support, type, outDir, all_clipp
         if len(raw_seq_list) >0:
             raw_seq_df = pd.concat(raw_seq_list, ignore_index=True)
         #raw_seq_df.to_csv('%s/sample.raw.txt.gz' %(outDir), sep="\t", compression = 'gzip', header=True, index=False)
-    # if there are more samples, write them as well
-    if len(sample_res) >1:
-        for i in range(1, len(sample_res)):
-            tmp = pd.DataFrame([[x[0][2], x[0][-1]] for x in sample_res[i]], columns=['ID', all_samples[i]])
-            # merge with main df
-            df_vcf = pd.merge(df_vcf, tmp, on='ID', how='outer')
-            # then compose the seq dataframe
-            tmp = pd.DataFrame([x for y in sample_res[i] for x in y[1]], columns=['READ_NAME', 'HAPLOTAG', 'REGION', 'PASSES', 'READ_QUALITY', 'LEN_SEQUENCE_FOR_TRF', 'START_TRF', 'END_TRF', 'type', 'SAMPLE_NAME', 'POLISHED_HAPLO', 'DEPTH', 'CONSENSUS_MOTIF', 'CONSENSUS_MOTIF_COPIES', 'MOTIF_REF', 'REFERENCE_MOTIF_COPIES', 'SEQUENCE_WITH_PADDINGS', 'SEQUENCE_FOR_TRF'])
-            # add to main df
-            df_seq = pd.concat([df_seq, tmp], axis=0)
+    # if there are more samples, add their sequences as well
+    for i in range(1, len(sample_res)):
+        tmp = pd.DataFrame([x for y in sample_res[i] for x in y[1]], columns=['READ_NAME', 'HAPLOTAG', 'REGION', 'PASSES', 'READ_QUALITY', 'LEN_SEQUENCE_FOR_TRF', 'START_TRF', 'END_TRF', 'type', 'SAMPLE_NAME', 'POLISHED_HAPLO', 'DEPTH', 'CONSENSUS_MOTIF', 'CONSENSUS_MOTIF_COPIES', 'MOTIF_REF', 'REFERENCE_MOTIF_COPIES', 'SEQUENCE_WITH_PADDINGS', 'SEQUENCE_FOR_TRF'])
+        df_seq = pd.concat([df_seq, tmp], axis=0)
     # STEP 8 IS TO WRITE THE OUTPUTS
     print('** Producing outputs: VCF file and table with sequences                        ')
     seq_file = '%s/sample.seq.txt.gz' %(outDir)
     vcf_file = '%s/sample.vcf' %(outDir)
-    writeOutputs(df_vcf, df_seq, seq_file, vcf_file, all_samples, inBam)
+    writeOutputs(vcf_records, df_seq, seq_file, vcf_file, all_samples, inBam, sample_names)
     print('Haplotyping analysis done!')
     return df_seq, raw_seq_df
 
@@ -763,19 +775,19 @@ def haplotyping(pair, s, thr_mad, type, reference_motif_dic, intervals, min_supp
                     tmp_vcf, tmp_seq = prepareOutputs(final_sbs, reference_motif_dic, r, type, [depth_h1, depth_h2])
                     return tmp_vcf, tmp_seq, all_sbs
                 else:
-                    tmp_vcf = [chrom, r.split(':')[1].split('-')[0], r, reference_motif_dic[r][1], '.', '.', 'LOW_COVERAGE', '%s;%s' %(reference_motif_dic[r][0], reference_motif_dic[r][2]), 'QC;GT;MOTIF;CN;CN_REF;DP', 'QC_ISSUE;NA|NA;NA|NA;NA|NA;NA|NA;%s|0' %(sbs.shape[0])]
+                    tmp_vcf = failedRecord(r, reference_motif_dic, 'LOW_COVERAGE', sbs.shape[0])
                     tmp_seq = []
                     all_sbs = []
                     return tmp_vcf, tmp_seq, all_sbs
             else:
                 chrom = r.split(':')[0]
-                tmp_vcf = [chrom, r.split(':')[1].split('-')[0], r, reference_motif_dic[r][1], '.', '.', 'PASS', '%s;%s' %(reference_motif_dic[r][0], reference_motif_dic[r][2]), 'QC;GT;MOTIF;CN;CN_REF;DP', 'QC_ISSUE;NA|NA;NA|NA;NA|NA;NA|NA;%s|0' %(sbs.shape[0])]
+                tmp_vcf = failedRecord(r, reference_motif_dic, 'HIGH_CLIPPING', sbs.shape[0])
                 tmp_seq = []
                 all_sbs = []
                 return tmp_vcf, tmp_seq, all_sbs
     else:
         chrom = r.split(':')[0]
-        tmp_vcf = [chrom, r.split(':')[1].split('-')[0], r, reference_motif_dic[r][1], '.', '.', 'LOW_COVERAGE', '%s;%s' %(reference_motif_dic[r][0], reference_motif_dic[r][2]), 'QC;GT;MOTIF;CN;CN_REF;DP', 'QC_ISSUE;NA|NA;NA|NA;NA|NA;NA|NA;%s|0' %(sbs.shape[0])]
+        tmp_vcf = failedRecord(r, reference_motif_dic, 'LOW_COVERAGE', sbs.shape[0])
         tmp_seq = []
         all_sbs = []
         return tmp_vcf, tmp_seq, all_sbs
@@ -968,33 +980,23 @@ def kmeans_haplotyping(sbs, min_support, thr_mad, chrom, r):
 
 # function to make data for vcf writing
 def prepareOutputs(final_sbs, reference_motif_dic, r, type, depths):
-    # prepare data for VCF
-    chrom, start, end = [r.split(':')[0]] + r.split(':')[-1].split('-')
-    if r in reference_motif_dic.keys():
-        ref_motif, ref_len, ref_copies = reference_motif_dic[r]
-    else:
-        ref_motif, ref_len, ref_copies = 'NA', int(end) - int(start), 'NA'
-    info_field = '%s;%s' %(ref_motif, ref_copies)
-    format_field = 'QC;GT;MOTIF;CN;CN_REF;DP'
+    # prepare data for VCF: POS is the BED start (anchor base), REF the anchored reference sequence
+    chrom, start, end = parse_region(r)
+    ref_motif, ref_len, ref_copies, ref_seq = referenceInfo(reference_motif_dic, r)
     if final_sbs.shape[0] == 0:
-        sam_gt = 'NA|NA'; sam_mot = 'NA|NA'; sam_cop = 'NA|NA'; sam_cop_ref = 'NA|NA'
-        final_sbs['CONSENSUS_MOTIF'] = 'NA'; final_sbs['CONSENSUS_MOTIF_COPIES'] = 'NA' 
-    else:
-        sam_gt = '|'.join(list(final_sbs['POLISHED_HAPLO'].map(str))) if final_sbs.shape[0] >1 else list(final_sbs["POLISHED_HAPLO"].map(str).apply(lambda x: x + "|" + x))[0]
-        sam_mot = '|'.join(list(final_sbs['CONSENSUS_MOTIF'].map(str))) if final_sbs.shape[0] >1 else list(final_sbs["CONSENSUS_MOTIF"].map(str).apply(lambda x: x + "|" + x))[0]
-        sam_cop = '|'.join(list(final_sbs['CONSENSUS_MOTIF_COPIES'].map(str))) if final_sbs.shape[0] >1 else list(final_sbs["CONSENSUS_MOTIF_COPIES"].map(str).apply(lambda x: x + "|" + x))[0]
-        sam_cop_ref = '|'.join(list(final_sbs['REFERENCE_MOTIF_COPIES'].map(str))) if final_sbs.shape[0] >1 else list(final_sbs["REFERENCE_MOTIF_COPIES"].map(str).apply(lambda x: x + "|" + x))[0]
+        final_sbs['CONSENSUS_MOTIF'] = 'NA'; final_sbs['CONSENSUS_MOTIF_COPIES'] = 'NA'
     if type == 'reads':
-        sam_depth = '|'.join([str(x) for x in depths])
-    elif type == 'hifiasm':
-        sam_depth = 'Na|Na'
+        sam_depth = list(depths)
     elif type == 'otter':
-        sam_depth = '|'.join(list(final_sbs["READ_NAME"].str.split("_").str[1])) if final_sbs.shape[0] >1 else list(final_sbs["READ_NAME"].str.split("_").str[1].apply(lambda x: x + "|" + x))[0]
-    if final_sbs.shape[0] == 0:
-        sample_field = '%s;%s;%s;%s;%s;%s' %('FAILED', sam_gt, sam_mot, sam_cop, sam_cop_ref, sam_depth)    
+        sam_depth = list(final_sbs["READ_NAME"].str.split("_").str[1])
     else:
-        sample_field = '%s;%s;%s;%s;%s;%s' %('PASS_ASM', sam_gt, sam_mot, sam_cop, sam_cop_ref, sam_depth)
-    res_vcf = [chrom, start, r, ref_len, '.', '.', 'PASS', info_field, format_field, sample_field]
+        sam_depth = []
+    if final_sbs.shape[0] == 0:
+        sample = missing_sample_field('FAILED', sam_depth)
+    else:
+        # alleles are not sequence-resolved from reads: GT is missing, lengths are in GT_LEN
+        sample = sample_field('.|.', 'PASS', list(final_sbs['POLISHED_HAPLO']), list(final_sbs['CONSENSUS_MOTIF']), list(final_sbs['CONSENSUS_MOTIF_COPIES']), list(final_sbs['REFERENCE_MOTIF_COPIES']), sam_depth)
+    res_vcf = [chrom, start, r, ref_seq, '.', '.', '.', info_field(end, ref_motif, ref_copies, ref_len), FORMAT_FIELD, sample]
     # then prepare the sequence output
     if type == 'reads':
         final_sbs['DEPTH'] = [x for x in depths if x != 0]
@@ -1101,7 +1103,8 @@ def referenceMotifs(r, ref, intervals):
         sbs = sbs[sbs['HAPLOTAG'] == 1].copy()
         sbs = motif_generalization(sbs, r)
     # in the end, take only what we need to bring along
-    tmp_dic = {row["REGION"]: [row["CONSENSUS_MOTIF"], row["POLISHED_HAPLO"], row['CONSENSUS_MOTIF_COPIES']] for _, row in sbs.iterrows()}
+    # motif, length, copies, and the reference sequence with the preceding anchor base (VCF REF)
+    tmp_dic = {row["REGION"]: [row["CONSENSUS_MOTIF"], row["POLISHED_HAPLO"], row['CONSENSUS_MOTIF_COPIES'], anchoredReference(row['SEQUENCE_FOR_TRF'])] for _, row in sbs.iterrows()}
     return tmp_dic
 
 # function to generate consensus motif using majority rule
@@ -1205,6 +1208,24 @@ def is_consecutive(numbers):
             current_seq.append(n)
     return sequences
 
+# function to give the reference sequence of a region with the preceding anchor base (VCF REF)
+def anchoredReference(sequence):
+    return 'N' if is_missing(sequence) else str(sequence).upper()
+
+# function to give the reference information of a region: motif, length, copies, anchored sequence
+def referenceInfo(reference_motif_dic, r):
+    chrom, start, end = parse_region(r)
+    info = list(reference_motif_dic.get(r, ['NA', end - start, 'NA']))
+    if len(info) < 4:
+        info.append('N' * (end - start + 1))
+    return info[:4]
+
+# function to make the VCF record of a region that could not be genotyped
+def failedRecord(r, reference_motif_dic, qc, depth):
+    chrom, start, end = parse_region(r)
+    ref_motif, ref_len, ref_copies, ref_seq = referenceInfo(reference_motif_dic, r)
+    return [chrom, start, r, ref_seq, '.', '.', '.', info_field(end, ref_motif, ref_copies, ref_len), FORMAT_FIELD, missing_sample_field(qc, [depth, 0])]
+
 # function to look at the motif of the samples
 def sampleMotifs(r, all_sbs, reference_motif_dic, haplo, type):
     # subset of data
@@ -1240,31 +1261,8 @@ def prepareIntervals(all_regions):
         intervals.append(all_regions[index])
     return intervals
 
-# function to write header of vcf file
-def writeVCFheader(vcf_file, samples, inBam):
-    # open file
-    outf = open(vcf_file, 'w')
-    # write header
-    outf.write('##fileformat=VCFv4.2\n##INFO=<ID=REFERENCE_INFO,Number=2,Type=String,Description="Motif observed in the reference genome (GRCh38), and relative number of motif repetitions."\n##FORMAT=<ID=QC,Number=1,Type=String,Description="Quality summary of TREAT genotyping. PASS_BOTH: genotype agreed between reads-spanning and assembly. PASS_RSP: genotype from reads-spanning. PASS_ASM: genotype from assembly."\n##FORMAT=<ID=GT,Number=2,Type=String,Description="Phased size of the tandem repeats. H1_size | H2_size"\n##FORMAT=<ID=MOTIF,Number=2,Type=String,Description="Phased consensus motif found in the sample. H1_motif | H2_motif"\n##FORMAT=<ID=CN,Number=2,Type=String,Description="Phased number of copies of the motif found in the sample. H1_copies | H2_copies"\n##FORMAT=<ID=CN_REF,Number=2,Type=String,Description="Phased estimation of the reference motif as found in the sample. H1_motif_ref | H2_motif_ref"\n##FORMAT=<ID=DP,Number=1,Type=String,Description="Phased depth found in the sample. H1_depth | H2_depth"\n')
-    # need to add the contig information
-    contig_info = '\n'.join([convert_sq_to_contig(x.rstrip())for x in os.popen('samtools view -H %s' %(inBam[0])) if '@SQ' in x])
-    outf.write('%s\n' %(contig_info))
-    outf.close()
-    return    
-
-# Function to convert sequence to contig - OK
-def convert_sq_to_contig(sq_string):
-    match = re.match(r'@SQ\tSN:(\S+)\tLN:(\d+)', sq_string)
-    if not match:
-        raise ValueError("The input string does not match the expected format")
-    return f'##contig=<ID={match.group(1)},length={match.group(2)}>'
-
 # function to write outputs
-def writeOutputs(df_vcf, df_seq, seq_file, vcf_file, all_samples, inBam):
-    # write header of vcf file
-    writeVCFheader(vcf_file, all_samples, inBam)
-    with open(vcf_file, mode='a') as file:
-        df_vcf.to_csv(file, header=True, index=False, sep='\t')
-    # then compress it
-    os.system('gzip %s' %(vcf_file))
+def writeOutputs(vcf_records, df_seq, seq_file, vcf_file, all_samples, inBam, sample_names=None):
+    names = sample_name_map(inBam, sample_names)
+    write_vcf(vcf_file, 'reads', vcf_records, [names.get(s, s) for s in all_samples], inBam[0])
     return

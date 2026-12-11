@@ -67,12 +67,16 @@ class ChromosomeNamesTest(unittest.TestCase):
                 extracted = reads.samtoolsExtract(corrected, bam, str(self.root), 'tmp_' + chrom + '.bam')
                 with pysam.AlignmentFile(extracted, 'rb') as result:
                     self.assertEqual(sum(1 for _ in result), 4)
+                # read-based: anchor base + BED interval, length without the anchor
                 ref_reads, fasta = reads.measureDistance_reference(corrected, 10, ref, str(self.root))
                 self.assertEqual(ref_reads[0][1], region)
                 self.assertEqual(ref_reads[0][-4], self.sequence[40:100])
+                self.assertEqual(ref_reads[0][-2], 59)
+                # assembly-based: exactly the BED interval, and the anchor base
                 ref_asm = assembly.measureDistance_reference_opt([region], ref, 10)
                 self.assertEqual(ref_asm[0][1], region)
-                self.assertEqual(ref_asm[0][-4], self.sequence[40:100])
+                self.assertEqual(ref_asm[0][6], self.sequence[41:100])
+                self.assertEqual(ref_asm[0][7], self.sequence[40])
                 self.assertEqual(reads.checkIntervals(bed, chrom, 0, 400, 10), [region])
 
     def test_mismatch_is_reported_for_fasta_and_every_bam(self):
@@ -119,22 +123,27 @@ class ChromosomeNamesTest(unittest.TestCase):
                            'SAMPLE_NAME', 'POLISHED_HAPLO', 'DEPTH', 'CONSENSUS_MOTIF',
                            'CONSENSUS_MOTIF_COPIES', 'MOTIF_REF', 'REFERENCE_MOTIF_COPIES',
                            'SEQUENCE_WITH_PADDINGS', 'SEQUENCE_FOR_TRF']
+                info = 'END=100;REF_MOTIF=ACGT;REF_CN=15;REF_LEN=59'
+                anchored = self.sequence[40:100]
                 record, sequences = reads.prepareOutputs(pd.DataFrame(columns=columns),
-                    {region: ['ACGT', 60, 15]}, region, 'reads', [0, 0])
-                self.assertEqual(record[0], chrom)
-                self.assertEqual(record[3], 60)
-                self.assertEqual(record[7], 'ACGT;15')
-                seq = self.sequence[40:100]
+                    {region: ['ACGT', 59, 15, anchored]}, region, 'reads', [0, 0])
+                self.assertEqual(record[:3], [chrom, 41, region])
+                self.assertEqual(record[3], anchored)
+                self.assertEqual(record[7], info)
+                self.assertEqual(record[8], 'GT:QC:GT_LEN:MOTIF:CN:CN_REF:DP')
+                self.assertEqual(record[-1], '.|.:FAILED:.,.:.,.:.,.:.,.:0,0')
+                seq = self.sequence[41:100]
                 data = pd.DataFrame([{'SAMPLE': 'sample', 'REGION': region,
-                    'HAPLOTYPE': 1, 'SEQUENCE': seq, 'POLISHED_HAPLO': 60,
+                    'HAPLOTYPE': 1, 'SEQUENCE': seq, 'POLISHED_HAPLO': 59,
                     'CONSENSUS_MOTIF': 'ACGT', 'CONSENSUS_MOTIF_COPIES': 15,
                     'COVERAGE_HAPLO': 4}])
                 record = assembly.prepareOutputs_opt([region], data,
-                    {region: ['ACGT', 15, 60, seq]}, ['sample'])[0]
-                self.assertEqual(record[0], chrom)
-                self.assertEqual(record[3], seq)
-                self.assertEqual(record[7], 'ACGT;15;60')
-                self.assertEqual(record[-1].split(';')[1], '0|0')
+                    {region: ['ACGT', 15, 59, seq, self.sequence[40]]}, ['sample'])[0]
+                self.assertEqual(record[:3], [chrom, 41, region])
+                self.assertEqual(record[3], anchored)
+                self.assertEqual(record[4], '.')
+                self.assertEqual(record[7], info)
+                self.assertEqual(record[-1], '0|0:PASS:59,59:ACGT,ACGT:15,15:14.75,14.75:4,4')
 
 
 if __name__ == '__main__':

@@ -6,7 +6,7 @@ from functions_assembly_based import *
 
 # Main
 # Read arguments and make small changes
-inBam_dir, bed_dir, outDir, ref, window, windowAss, cpu, ploidy, software, omitNonSpanning, otterMaxCov, otterCovFrac, otterMinSim = sys.argv[1::]
+inBam_dir, bed_dir, outDir, ref, window, windowAss, cpu, ploidy, software, omitNonSpanning, otterMaxCov, otterCovFrac, otterMinSim, sampleNames = sys.argv[1::]
 window = int(window); cpu = int(cpu); ploidy = int(ploidy); windowAss = int(windowAss);
 
 # 1. Check arguments: BED, output directory and BAMs
@@ -21,6 +21,10 @@ bed, count_reg, bed_dir = readBed(bed_dir, outDir)
 # 1.4 Check BAM files
 inBam = checkBAM(inBam_dir)
 try:
+    sample_name_map(inBam, sampleNames)
+except ValueError as error:
+    sys.exit('!!! %s\nExecution halted.' % error)
+try:
     bed = resolveChromosomes(bed, inBam, ref, bed_dir)
 except ValueError as error:
     sys.exit('!!! %s\nExecution halted.' % error)
@@ -30,7 +34,7 @@ if software == 'otter':
     # Run local assembly and TRF
     df_trf_phasing_combined = otterPipeline_opt(outDir, cpu, ref, bed_dir, inBam, count_reg, windowAss, window, bed, omitNonSpanning, otterMaxCov, otterCovFrac, otterMinSim, ploidy)
     # Do directly the haplotyping so that we save on IO usage
-    print(haplotyping_steps_opt(data = df_trf_phasing_combined, n_cpu = cpu, type = 'otter', outDir = outDir, inBam = inBam))
+    print(haplotyping_steps_opt(data = df_trf_phasing_combined, n_cpu = cpu, type = 'otter', outDir = outDir, inBam = inBam, sample_names = sampleNames))
     # Remove temporary files
     removeTemp(outDir)
     te_total = time.time()

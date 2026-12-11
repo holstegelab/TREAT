@@ -127,9 +127,10 @@ class EmptyAssemblyTest(unittest.TestCase):
                 self.assertEqual(lines[0][9:], [Path(bam).stem for bam in bam_list])
                 self.assertEqual(len(lines[1:]), 3)
                 for record in lines[1:]:
-                    self.assertEqual(record[9], 'NO_ASSEMBLY;.|.;.|.;.|.;.|.;.|.;.|.')
+                    self.assertEqual(record[8], 'GT:QC:GT_LEN:MOTIF:CN:CN_REF:DP')
+                    self.assertEqual(record[9], '.|.:NO_ASSEMBLY:.,.:.,.:.,.:.,.:.,.')
                     if label == 'mixed':
-                        self.assertEqual(record[10].split(';')[0],
+                        self.assertEqual(record[10].split(':')[1],
                                          'PASS' if record[2] == 'chr4:41-100' else 'NO_ASSEMBLY')
 
 

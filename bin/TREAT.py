@@ -69,6 +69,8 @@ readAnal.add_argument('-minSup', '--minimumSupport', type = int, help = 'During 
 # haplotyping: minimum coverage
 readAnal.add_argument('-minCov', '--minimumCoverage', type = int, help = 'During haplotying, minimum number of total reads necessary for calling.', required = False, default = 5)
 readAnal.add_argument('--maxClippedFraction', type = clipped_fraction, default = 0.20, help = 'Reject genotyping when clipping events / (spanning reads + clipping events) reaches or exceeds this fraction (0 to 1; default: 0.20).')
+# sample name(s) in the VCF
+readAnal.add_argument('-n', '--sampleName', type = str, help = 'Sample name(s) to use in the VCF instead of the BAM file name(s). For multiple BAM files, give a comma-separated list in the same order as the BAM files.', required = False, default = 'None')
 # raw sequences: rawSeq
 readAnal.add_argument('-rawSeq', '--rawSequences', type = str, help = 'True/False. Whether to output the raw sequences with TRF annotation extracted from the bam file. (Default is False)', required = False, default = 'False')
 ###########################################################
@@ -104,6 +106,8 @@ asseAnal.add_argument('-omc', '--otterMaxCov', type = int, help = 'In otter, ign
 asseAnal.add_argument('-ocf', '--otterCovFrac', type = str, help = 'In otter, minimum coverage fraction per sequence (INT,DOUBLE). (Default: 500,0.1)', required = False, default = '500,0.1')
 # min similarity during alignment
 asseAnal.add_argument('-oms', '--otterMinSim', type = float, help = 'In otter, minimum similarity during re-alignment. (Default: 0.9)', required = False, default = 0.9)
+# sample name(s) in the VCF
+asseAnal.add_argument('-n', '--sampleName', type = str, help = 'Sample name(s) to use in the VCF instead of the BAM file name(s). For multiple BAM files, give a comma-separated list in the same order as the BAM files.', required = False, default = 'None')
 ###########################################################
 
 ###########################################################
@@ -191,12 +195,13 @@ if args.cmd == 'reads':
     print("   Minimum coverage: ", args.minimumCoverage)
     print("   Maximum clipped fraction: ", args.maxClippedFraction)
     print("   Write raw sequences: ", args.rawSequences)
+    print("   Sample name(s): ", args.sampleName)
     print("\n")
     # set flag to true
     RUN = True
     # define script to run and arguments
     script_path = 'read_based.py'
-    arguments = [args.inBam, args.bed, args.outDir, args.ref, str(args.window), str(args.cpu), args.phasingData, args.mappingSNP, str(args.HaploDev), str(args.minimumSupport), str(args.minimumCoverage), str(args.rawSequences), str(args.maxClippedFraction)]
+    arguments = [args.inBam, args.bed, args.outDir, args.ref, str(args.window), str(args.cpu), args.phasingData, args.mappingSNP, str(args.HaploDev), str(args.minimumSupport), str(args.minimumCoverage), str(args.rawSequences), str(args.maxClippedFraction), args.sampleName]
 elif args.cmd == 'assembly':
     print('Assembly-based analysis selected')
     print('** Required argument:')
@@ -213,12 +218,13 @@ elif args.cmd == 'assembly':
     print("   Otter: ignore regions with coverage above: ", args.otterMaxCov)
     print("   Otter: minimum coverage fraction per sequence: ", args.otterCovFrac)
     print("   Otter: minimum similarity during re-alignment: ", args.otterMinSim)
+    print("   Sample name(s): ", args.sampleName)
     print("\n")
     # set flag to true
     RUN = True
     # define script to run and arguments
     script_path = 'assembly_based.py'
-    arguments = [args.inBam, args.bed, args.outDir, args.ref, str(args.window), str(args.windowAssembly), str(args.cpu), str(args.ploidy), args.software, str(args.omitNonSpanning), str(args.otterMaxCov), str(args.otterCovFrac), str(args.otterMinSim)]
+    arguments = [args.inBam, args.bed, args.outDir, args.ref, str(args.window), str(args.windowAssembly), str(args.cpu), str(args.ploidy), args.software, str(args.omitNonSpanning), str(args.otterMaxCov), str(args.otterCovFrac), str(args.otterMinSim), args.sampleName]
 elif args.cmd == 'merge':
     print('Merge VCF analysis selected')
     print('** Required argument:')
