@@ -51,7 +51,7 @@ To run **TREAT** using the **Docker** image, options are:
 ## What do you need to run TREAT
 To run **TREAT**, you need:
 - **TREAT** correctly installed and working in your system
-- the target regions of interest in the form of a BED file. Please see BED file specifications [here](https://genome.ucsc.edu/FAQ/FAQformat.html#format1)
+- the target regions of interest in the form of a BED file. Please see BED file specifications [here](https://genome.ucsc.edu/FAQ/FAQformat.html#format1). Coordinates follow the BED convention: 0-based start, end exclusive (the region `chr4 100 158` is 58 bp long)
 - the target genomes in the form of aligned BAM file(s). Please see BAM file specifications [here](https://genome.ucsc.edu/goldenPath/help/bam.html)
 - the reference genomes that was used to align genomes, in the form of a FASTA file. Please see FASTA file specifications [here](https://www.ncbi.nlm.nih.gov/genbank/fastaformat/). GRCh38 is available [here](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/)
 
@@ -60,7 +60,22 @@ Both genotyping modes check BED chromosome names against the reference FASTA and
 
 **TREAT** output consists of:
 - `treat_run.log`: a recapitulation of the job along with a replicable command
-- `sample.vcf.gz`: the main VCF file summarizing the genotype of the target regions in the target genomes
+- `sample.vcf.gz` (with its index `sample.vcf.gz.tbi`): the main VCF file (VCF 4.2, bgzip-compressed and sorted) summarizing the genotype of the target regions in the target genomes. It can be read with standard tools such as `bcftools`, `pysam` or `cyvcf2`.
+
+### VCF format
+Each record is one BED region:
+- `POS` is the BED start, i.e. the 1-based position of the base preceding the region (the *anchor* base). `REF` and `ALT` start with this anchor base, as usual for alleles that change length. `ID` is the BED region (`chrom:start-end`).
+- `INFO`: `END` (BED end), `REF_MOTIF` and `REF_CN` (motif and number of copies in the reference genome), `REF_LEN` (length of the region in the reference genome).
+- `FORMAT` is `GT:QC:GT_LEN:MOTIF:CN:CN_REF:DP`. Except `GT` and `QC`, fields have one value per haplotype, separated by a comma, in the same order as the alleles in `GT`:
+  - `GT`: phased genotype. In `assembly` mode, `ALT` contains the assembled allele sequences and `GT` gives the allele of each haplotype. In `reads` mode alleles are not sequence-resolved, so `ALT` is `.` and `GT` is missing (`.|.`): use `GT_LEN`.
+  - `QC`: `PASS`, or the reason for a missing genotype (`NO_ASSEMBLY`, `TOO_MANY_HAPLOTYPES` in `assembly` mode; `FAILED`, `LOW_COVERAGE`, `HIGH_CLIPPING` in `reads` mode).
+  - `GT_LEN`: allele length in bp. Like `REF_LEN`, it excludes the anchor base, so an allele identical to the reference has length BED end - BED start.
+  - `MOTIF`, `CN`: consensus motif and number of copies found in each haplotype. `CN_REF`: allele length divided by the length of the reference motif.
+  - `DP`: depth supporting each haplotype.
+
+By default, samples are named after the BAM files. Use `-n / --sampleName` (comma-separated, in the same order as the BAM files) to choose other names.
+
+VCF files produced by older versions of TREAT (`FORMAT` `QC;GT;GT_LEN;...` or `QC;GT;MOTIF;...`) can still be used by the `analysis` and `plot` modules, but not by `merge`. In these files, allele lengths included the anchor base and are 1 bp longer than in the current format.
 
 ## Toolkit
 **TREAT** contains several tools to manipulate and analyze sequencing data. Three main analysis strategies are available in **TREAT**:  
@@ -68,7 +83,7 @@ Both genotyping modes check BED chromosome names against the reference FASTA and
 - `reads`: genotype the target region in the target genomes using single reads and a clustering framework. Genotypes are always given as the size of the region of interest  
 - `analysis`: can be used to do downstream analysis of tandem repeats. Currently, two analyses are implemented: outlier analysis and case-control analysis  
 - `plot`: can be used to plot tandem repeats across samples  
-- `merge`: can be used to combine multiple VCF. Genotypes are always given as the size of the region of interest. Beta version.  
+- `merge`: can be used to combine multiple VCF produced by TREAT with the same reference genome. ALT alleles are combined and genotypes renumbered accordingly. Sample names must be unique across the VCF files. Beta version.  
 Typing `TREAT.py [reads/assembly/analysis/plot] -h` will show the help message specific to the analysis of interest, along with all available run parameters.  
 
 ## Assembly analysis
@@ -91,6 +106,7 @@ Same as for the `reads` analysis.
 - `-omc / --otterMaxCov`: skip regions with coverage above this value. Default is 200.
 - `-ocf / --otterCovFrac`: otter's alternative minimum support fraction for longer sequences, as `length_threshold,fraction`. Default is `500,0.1`; shorter sequences use otter's default support fraction.
 - `-oms / --otterMinSim`: minimum similarity during otter realignment. Default is 0.9.
+- `-n / --sampleName`: sample name(s) to use in the VCF instead of the BAM file name(s), comma-separated in the same order as the BAM files.
 
 `--HaploDev`, `--minimumSupport`, and `--minimumCoverage` are not accepted in assembly mode. Assembly support decisions are handled by otter. Samples and regions without an assembled sequence are retained in the VCF with sample QC `NO_ASSEMBLY` and missing allele fields. An otter command failure stops the run instead of being treated as a missing assembly.
 
@@ -112,6 +128,7 @@ The `reads` analysis take advantage of all sequencing reads aligning to the targ
 - `-t / --cpu`: number of parallel threads to be used. Default value is 2.
 - `-minSup / --minimumSupport`: during haplotype calling, the minimum number of reads supporting each haplotyping. Default is 2.
 - `-minCov / --minimumCoverage`: accepted and logged (default 5), but currently not used by the genotype coverage check. That check requires `2 * minimumSupport` usable spanning reads, or `minimumSupport` on chromosome Y.
+- `-n / --sampleName`: sample name(s) to use in the VCF instead of the BAM file name(s), comma-separated in the same order as the BAM files.
 
 The `reads` mode also accepts `--maxClippedFraction` (default: `0.20`, range: `0` to `1`). Genotyping is rejected when `clipping events / (spanning reads + clipping events)` reaches or exceeds this threshold. For example, `--maxClippedFraction 0.5` allows genotyping when the fraction is below 50%. This option changes the QC threshold; it does not include the flagged clipped reads in genotyping.
 

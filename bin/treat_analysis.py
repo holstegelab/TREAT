@@ -14,7 +14,12 @@ from scipy.stats import chi2
 from statsmodels.stats.multitest import fdrcorrection
 from statsmodels.api import Logit
 import pandas as pd
+import re
 import warnings
+
+# FORMAT written by TREAT (see vcf_utils.py), and formats of older TREAT versions
+NEW_FORMAT = 'GT:QC:GT_LEN:MOTIF:CN:CN_REF:DP'
+LEGACY_FORMATS = ('QC;GT;GT_LEN;MOTIF;CN;CN_REF;DP', 'QC;GT;MOTIF;CN;CN_REF;DP')
 
 ###########################################################
 # Define the parser
@@ -175,17 +180,14 @@ def outlier_analysis(inp_vcf, region, madThr, cpu, out_dir, out_name, known):
                 line = line.rstrip().split()
                 chrom, pos, id, ref, format = [x.decode('utf-8') for x in [line[0], line[1], line[2], line[3], line[8]]]
                 # check input file is from treat
-                if format != 'QC;GT;GT_LEN;MOTIF;CN;CN_REF;DP' and format != 'QC;GT;MOTIF;CN;CN_REF;DP':
+                if format != NEW_FORMAT and format not in LEGACY_FORMATS:
                     print('!! VCF was likely not produced with TREAT. Please check.')
                     sys.exit(1)
                 else:
                     # check if 1 region need to be processed or all of them
                     if (isinstance(region, list) == True and id in region) or (isinstance(region, list) == False):
                         # extract genotypes per sample
-                        if format == 'QC;GT;GT_LEN;MOTIF;CN;CN_REF;DP':
-                            allele_sizes = [x.decode('utf-8').split(';')[2] for x in line[9::]] + [len(ref)]
-                        else:
-                            allele_sizes = [x.decode('utf-8').split(';')[1] for x in line[9::]] + [ref]
+                        allele_sizes = alleleSizes(format, [x.decode('utf-8') for x in line[9::]], ref, line[7].decode('utf-8'))
                         # extract list of shorter alleles
                         short_alleles = [giveAllele(x, 'short') for x in allele_sizes]
                         # extract list of longer alleles
@@ -271,10 +273,25 @@ def scoreOutliers(alleles, madThr):
     except:
         return 'NA', 'NA', 'NA', 'NA', 'NA', 'NA'
 
-# Function that return the shorter or longer allele given a form of Allele1|Allele2
+# Function to extract the allele sizes of the samples, plus the reference size as last element
+def alleleSizes(format, samples, ref, info):
+    if format == NEW_FORMAT:
+        # FORMAT GT:QC:GT_LEN:...; GT_LEN is 'H1,H2' and the reference size is INFO/REF_LEN
+        index = NEW_FORMAT.split(':').index('GT_LEN')
+        sizes = [x.split(':')[index] if len(x.split(':')) > index else '.' for x in samples]
+        info_dic = dict(x.split('=', 1) for x in info.split(';') if '=' in x)
+        return sizes + [info_dic.get('REF_LEN', '.')]
+    elif format == 'QC;GT;GT_LEN;MOTIF;CN;CN_REF;DP':
+        # older assembly-based VCF
+        return [x.split(';')[2] for x in samples] + [len(ref)]
+    else:
+        # older read-based VCF: REF holds the reference size
+        return [x.split(';')[1] for x in samples] + [ref]
+
+# Function that return the shorter or longer allele given a form of Allele1|Allele2 (or Allele1,Allele2)
 def giveAllele(allele, type):
     try:
-        allele_list = [float(x) for x in str(allele).split('|')]
+        allele_list = [float(x) for x in re.split(r'[|,]', str(allele))]
         if type == 'short':
             return min(allele_list)
         elif type == 'long':
@@ -312,7 +329,7 @@ def casecontrol_analysis(inp_vcf, region, labels_dic, cpu, out_dir, out_name, co
                 line = line.rstrip().split()
                 chrom, pos, id, ref, format = [x.decode('utf-8') for x in [line[0], line[1], line[2], line[3], line[8]]]
                 # check input file is from treat
-                if format != 'QC;GT;GT_LEN;MOTIF;CN;CN_REF;DP' and format != 'QC;GT;MOTIF;CN;CN_REF;DP':
+                if format != NEW_FORMAT and format not in LEGACY_FORMATS:
                     print('!! VCF was likely not produced with TREAT. Please check.')
                     sys.exit(1)
                 else:
@@ -321,10 +338,7 @@ def casecontrol_analysis(inp_vcf, region, labels_dic, cpu, out_dir, out_name, co
                         counter += 1
                         print('*** Association analysis: processed %s%% of regions               ' %(round(counter/n_tot_regions*100, 2)), end = '\r')
                         # extract genotypes per sample
-                        if format == 'QC;GT;GT_LEN;MOTIF;CN;CN_REF;DP':
-                            allele_sizes = [x.decode('utf-8').split(';')[2] for x in line[9::]] + [len(ref)]
-                        else:
-                            allele_sizes = [x.decode('utf-8').split(';')[1] for x in line[9::]] + [ref]
+                        allele_sizes = alleleSizes(format, [x.decode('utf-8') for x in line[9::]], ref, line[7].decode('utf-8'))
                         # extract list of shorter alleles
                         short_alleles = [giveAllele(x, 'short') for x in allele_sizes]
                         # extract list of longer alleles

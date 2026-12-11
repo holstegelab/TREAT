@@ -18,6 +18,7 @@ import pyfaidx
 import pytrf
 import subprocess
 from chromosome_names import resolveChromosomes
+from vcf_utils import FORMAT_FIELD, anchored, info_field, is_missing, missing_sample_field, parse_region, sample_field, sample_name_map, write_vcf
 
 ### FUNCTIONS TO CHECK DIRECTORIES AND FILES
 # Function to read bed file - OK
@@ -156,25 +157,36 @@ def writeFastaTRF(all_seqs, fasta_name):
 def run_trf_ref_opt(x):
     res = []
     for k in x:
-        name, seq = k[1], k[-4]
+        # k: ['reference', region, 'reference', 'NA', 'NA', 'NA', sequence, anchor_base, len, len]
+        name, seq, anchor = k[1], k[6], k[7]
         # run approximate TRFinder
-        temp = [list(i) for i in pytrf.ATRFinder(name, seq, min_motif_size=1, max_motif_size=100).as_list()]
-        if len(temp) == 0:
-            # if there are no hits, lower parameters and try again
-            temp = [list(i) for i in pytrf.ATRFinder(name, seq, min_motif_size=1, max_motif_size=100, min_seed_repeat=2).as_list()]
-            # if there are still no results, decrease parameters even lower
-            if len(temp) == 0:
-                temp = [list(i) for i in pytrf.ATRFinder(name, seq, min_motif_size=1, max_motif_size=100, min_seed_repeat=2, min_seed_length=8).as_list()]
+        temp = run_pytrf(name, seq)
         if len(temp) >0:
             for x in temp:
                 x.append(seq)
                 x.append(len(seq))
                 x.append('REFERENCE')
+                x.append(anchor)
                 res.append(x)
         else:
-            temp = [name, 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', seq, len(seq), 'REFERENCE']
+            temp = [name, 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', seq, len(seq), 'REFERENCE', anchor]
             res.append(temp)
     return res
+
+# Function to remove otter's flanking sequence: keep exactly the BED interval - OK
+def trimAssembly(seq, w):
+    return seq[w:len(seq) - w] if w > 0 else seq
+
+# Function to run pytrf on a sequence, relaxing parameters when nothing is found - OK
+def run_pytrf(name, seq):
+    tmp = [list(i) for i in pytrf.ATRFinder(name, seq, min_motif_size = 1, max_motif_size=100).as_list()]
+    # if there are no hits, lower parameters and try again
+    if len(tmp) == 0:
+        tmp = [list(i) for i in pytrf.ATRFinder(name, seq, min_motif_size = 1, max_motif_size=100, min_seed_repeat=2).as_list()]
+        # if there are still no results, decrease parameters even lower
+        if len(tmp) == 0:
+            tmp = [list(i) for i in pytrf.ATRFinder(name, seq, min_motif_size = 1, max_motif_size=100, min_seed_repeat=2, min_seed_length=8).as_list()]
+    return tmp
 
 # Function to run pyTRF on otter assemblies - OK
 def run_trf_asm_opt(x, w):
@@ -186,26 +198,13 @@ def run_trf_asm_opt(x, w):
             return res
     fa = pyfastx.Fastx(x, uppercase=True)
     for name, seq in fa:
-        if w == 0:
-            tmp = [list(i) for i in pytrf.ATRFinder(name, seq, min_motif_size = 1, max_motif_size=100).as_list()]
-            # if there are no hits, lower parameters and try again
-            if len(tmp) == 0:
-                tmp = [list(i) for i in pytrf.ATRFinder(name, seq, min_motif_size = 1, max_motif_size=100, min_seed_repeat=2).as_list()]
-                # if there are still no results, decrease parameters even lower
-                if len(tmp) == 0:
-                    tmp = [list(i) for i in pytrf.ATRFinder(name, seq, min_motif_size = 1, max_motif_size=100, min_seed_repeat=2, min_seed_length=8).as_list()]
-        else:
-            tmp = [list(i) for i in pytrf.ATRFinder(name, seq[(w-1):-w], min_motif_size = 1, max_motif_size=100).as_list()]
-            # if there are no hits, lower parameters and try again
-            if len(tmp) == 0:
-                tmp = [list(i) for i in pytrf.ATRFinder(name, seq[(w-1):-w], min_motif_size = 1, max_motif_size=100, min_seed_repeat=2).as_list()]
-                # if there are still no results, decrease parameters even lower
-                if len(tmp) == 0:
-                    tmp = [list(i) for i in pytrf.ATRFinder(name, seq[(w-1):-w], min_motif_size = 1, max_motif_size=100, min_seed_repeat=2, min_seed_length=8).as_list()]
+        # otter adds w bases on each side of the BED interval: remove them
+        seq_tr = trimAssembly(seq, w)
+        tmp = run_pytrf(name, seq_tr)
         if len(tmp) >0:
             for k in tmp:
-                k.append(seq[(w-1):-w])
-                k.append(len(seq[(w-1):-w]))
+                k.append(seq_tr)
+                k.append(len(seq_tr))
                 k.append(sample_name)
                 k.append(name.split('#')[2])
                 k.append(name.split('#')[1])
@@ -213,7 +212,7 @@ def run_trf_asm_opt(x, w):
                 k.append(name.split('#')[-2].split(':')[-1])
                 res.append(k)
         else:
-            tmp = [name, 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', seq[(w-1):-w], len(seq[(w-1):-w]), sample_name, name.split('#')[2], name.split('#')[1], 'NA', 'NA']
+            tmp = [name, 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', 'NA', seq_tr, len(seq_tr), sample_name, name.split('#')[2], name.split('#')[1], 'NA', 'NA']
             res.append(tmp)
     return res
 
@@ -255,7 +254,7 @@ def otterPipeline_opt(outDir, cpu, ref, bed_dir, inBam, count_reg, windowAss, wi
     flattened_asm = [sublist for sublist_list in trf_asm_res for sublist in sublist_list]
     # make dataframes
     df_asm = pd.DataFrame(flattened_asm, columns = ['ID', 'SEED_START', 'SEED_END', 'MOTIF', 'MOTIF_SIZE', 'SEED_REPEAT', 'ATR_START', 'ATR_END', 'ATR_REPEAT', 'ATR_SIZE', 'MATCHES', 'SUBSTITUTIONS', 'INSERTIONS', 'DELETIONS', 'IDENTITY', 'SEQUENCE', 'SEQUENCE_LEN', 'SAMPLE', 'HAPLOTYPE', 'REGION', 'TOTAL_COVERAGE', 'COVERAGE_HAPLO'])
-    df_ref = pd.DataFrame(flattened_ref, columns = ['REGION', 'SEED_START', 'SEED_END', 'MOTIF', 'MOTIF_SIZE', 'SEED_REPEAT', 'ATR_START', 'ATR_END', 'ATR_REPEAT', 'ATR_SIZE', 'MATCHES', 'SUBSTITUTIONS', 'INSERTIONS', 'DELETIONS', 'IDENTITY', 'SEQUENCE', 'SEQUENCE_LEN', 'SAMPLE'])
+    df_ref = pd.DataFrame(flattened_ref, columns = ['REGION', 'SEED_START', 'SEED_END', 'MOTIF', 'MOTIF_SIZE', 'SEED_REPEAT', 'ATR_START', 'ATR_END', 'ATR_REPEAT', 'ATR_SIZE', 'MATCHES', 'SUBSTITUTIONS', 'INSERTIONS', 'DELETIONS', 'IDENTITY', 'SEQUENCE', 'SEQUENCE_LEN', 'SAMPLE', 'ANCHOR'])
     # add HAPLOTYPE to reference -- 1
     df_ref['HAPLOTYPE'] = 1
     # finally concatenate with reference info
@@ -273,8 +272,10 @@ def measureDistance_reference_opt(x, ref, w):
     # x is a list of regions -- iterate through these regions
     for i in x:
         chrom, start, end = i.split(':')[0], int(i.split(':')[-1].split('-')[0]), int(i.split(':')[-1].split('-')[1])
-        tmp = fa[chrom][(start-1) : end]
-        distances.append(['reference', i, 'reference', 'NA', 'NA', 'NA', str(tmp).upper(), str(tmp).upper(), len(tmp), len(tmp)])
+        # exactly the BED interval (0-based start, end exclusive) and the preceding anchor base for the VCF
+        tmp = str(fa[chrom][start : end]).upper()
+        anchor = str(fa[chrom][(start-1) : start]).upper() if start > 0 else 'N'
+        distances.append(['reference', i, 'reference', 'NA', 'NA', 'NA', tmp, anchor, len(tmp), len(tmp)])
     return distances
 
 ### FUNCTIONS FOR CLEANING
@@ -296,7 +297,7 @@ def removeTemp(outDir):
 
 ### FUNCTIONS FOR HAPLOTYPING
 # Function that guides haplotyping - OK
-def haplotyping_steps_opt(data, n_cpu, type, outDir, inBam):
+def haplotyping_steps_opt(data, n_cpu, type, outDir, inBam, sample_names = None):
     # Adjust the motifs in the data to find a uniform representation
     #data['UNIQUE_NAME'] = data.apply(lambda row: str(row['SAMPLE']) + '___' + str(row['REGION']) + '___' + str(row['HAPLOTYPE']), axis = 1)
     motif_start_time = time.time()
@@ -309,7 +310,7 @@ def haplotyping_steps_opt(data, n_cpu, type, outDir, inBam):
     ref = data[data['SAMPLE'] == 'REFERENCE'].copy()
     ref['POLISHED_HAPLO'] = ref['SEQUENCE_LEN']
     ref_ok = ref.drop_duplicates(subset='REGION', keep=False).copy()
-    ref_ok_dic = {row['REGION']: [row['MOTIF'], row['ATR_REPEAT'], row['SEQUENCE_LEN'], row['SEQUENCE']] for _, row in ref_ok.iterrows()}
+    ref_ok_dic = {row['REGION']: [row['UNIFORM_MOTIF'], row['ATR_REPEAT'], row['SEQUENCE_LEN'], row['SEQUENCE'], row['ANCHOR']] for _, row in ref_ok.iterrows()}
     ref_tocheck = ref[ref.duplicated(subset='REGION', keep=False)].copy()
     # Only adjust motifs that need to be adjusted
     all_regions = list(ref_tocheck['REGION'].dropna().unique())
@@ -365,7 +366,7 @@ def haplotyping_steps_opt(data, n_cpu, type, outDir, inBam):
     df_vcf = pd.DataFrame(flattened_vcf, columns = ['#CHROM', 'POS', 'ID', 'REF', 'ALT', 'QUAL', 'FILTER', 'INFO', 'FORMAT'] + all_samples)
     # write vcf
     vcf_file = '%s/sample.vcf' %(outDir)
-    writeOutputs_opt(df_vcf, vcf_file, all_samples, inBam)
+    writeOutputs_opt(df_vcf, vcf_file, all_samples, inBam, sample_names)
     #write_done = writeOutDirect(outDir, data_final, reference_motif_dic, all_samples, all_regions)
     write_end_time = time.time()
     time_write = write_end_time - write_start_time
@@ -398,7 +399,8 @@ def referenceMotifs_opt(r, ref):
         sbs = sbs[sbs['HAPLOTYPE'] == 1].copy()
         sbs = motif_generalization_opt(sbs, r)
     # in the end, take only what we need to bring along
-    tmp_dic = {row["REGION"]: [row["CONSENSUS_MOTIF"], row["POLISHED_HAPLO"], row['CONSENSUS_MOTIF_COPIES'], row['SEQUENCE']] for _, row in sbs.iterrows()}
+    # same order as ref_ok_dic in haplotyping_steps_opt: motif, copies, length, sequence, anchor base
+    tmp_dic = {row["REGION"]: [row["CONSENSUS_MOTIF"], row['CONSENSUS_MOTIF_COPIES'], row["POLISHED_HAPLO"], row['SEQUENCE'], row['ANCHOR']] for _, row in sbs.iterrows()}
     return tmp_dic
 
 # Function to generate consensus motif using majority rule - OK
@@ -523,66 +525,53 @@ def prepareOutputs_opt(chunk, final_sbs, reference_motif_dic, all_samples):
     columns_of_interest = ['SAMPLE', 'REGION', 'HAPLOTYPE', 'SEQUENCE', 'POLISHED_HAPLO', 'CONSENSUS_MOTIF', 'CONSENSUS_MOTIF_COPIES', 'COVERAGE_HAPLO']
     # Subset based on the chunks
     final_sbs = final_sbs[final_sbs['REGION'].isin(chunk)][columns_of_interest].copy()
-    # Precompute static values
-    default_sample_field = 'PASS;.|.;.|.;.|.;.|.;.|.;.|.'
-    format_field = 'QC;GT;GT_LEN;MOTIF;CN;CN_REF;DP'
     for r in chunk:
-        # Prepare data for VCF
-        chrom, start, end = [r.split(':')[0]] + r.split(':')[-1].split('-')
+        # Prepare data for VCF: sequences cover exactly the BED interval, the VCF record is anchored on the preceding base
+        chrom, start, end = parse_region(r)
         # Restrict to data of interest
         sbs = final_sbs.loc[final_sbs['REGION'] == r].copy()
-        # Check if region is in reference_motif_dic
-        if r in reference_motif_dic:
-            ref_motif, ref_copies, ref_len, ref_seq = reference_motif_dic[r]
-            try:
-                motif_len = len(ref_motif.replace('+', ''))
-                sbs.loc[:, 'REFERENCE_MOTIF_COPIES'] = sbs['POLISHED_HAPLO'] / motif_len
-            except:
-                sbs.loc[:, 'REFERENCE_MOTIF_COPIES'] = 'NA'
-        else:
-            ref_motif, ref_len, ref_copies = 'NA', int(end) - int(start), 'NA'
-            sbs['REFERENCE_MOTIF_COPIES'] = 'NA'
-            ref_seq = 'N' * (int(end) - int(start))  # Assuming ref_seq as 'N' for missing ref_seq
-        info_field = f'{ref_motif};{ref_copies};{ref_len}'
+        # Reference information: motif, copies, length, sequence, anchor base
+        ref_info = list(reference_motif_dic.get(r, []))
+        ref_info += [None] * (5 - len(ref_info))
+        ref_motif, ref_copies, ref_len, ref_seq, ref_anchor = ref_info[:5]
+        if is_missing(ref_seq):
+            ref_seq = 'N' * (end - start)
+        ref_seq = str(ref_seq).upper()
+        ref_len = len(ref_seq)
+        try:
+            motif_len = len(ref_motif.replace('+', ''))
+            sbs['REFERENCE_MOTIF_COPIES'] = pd.to_numeric(sbs['POLISHED_HAPLO'], errors='coerce') / motif_len
+        except:
+            sbs['REFERENCE_MOTIF_COPIES'] = np.nan
         alt_seq = []
         sample_fields = []
         for s in all_samples:
-            sbs_s = sbs[sbs['SAMPLE'] == s]
+            sbs_s = sbs[sbs['SAMPLE'] == s].sort_values('HAPLOTYPE', kind='mergesort')
             if sbs_s.empty:
-                sample_fields.append('NO_ASSEMBLY;.|.;.|.;.|.;.|.;.|.;.|.')
-            elif sbs_s['HAPLOTYPE'].max() > 2:
-                sample_fields.append(default_sample_field)
+                sample_fields.append(missing_sample_field('NO_ASSEMBLY'))
+            elif sbs_s['HAPLOTYPE'].max() > 2 or sbs_s.shape[0] > 2:
+                sample_fields.append(missing_sample_field('TOO_MANY_HAPLOTYPES'))
             else:
                 gt, alt_seq = manageSequence(list(sbs_s['SEQUENCE']), alt_seq, ref_seq)
-                def prepare_field(col):
-                    return '|'.join(map(str, sbs_s[col])) if sbs_s.shape[0] > 1 else f'{sbs_s[col].iloc[0]}|{sbs_s[col].iloc[0]}'
-                sam_gt = prepare_field('POLISHED_HAPLO')
-                sam_mot = prepare_field('CONSENSUS_MOTIF')
-                sam_cop = prepare_field('CONSENSUS_MOTIF_COPIES')
-                sam_cop_ref = prepare_field('REFERENCE_MOTIF_COPIES')
-                sam_depth = prepare_field('COVERAGE_HAPLO')
-                sample_field = f'PASS;{gt};{sam_gt};{sam_mot};{sam_cop};{sam_cop_ref};{sam_depth}'
-                sample_fields.append(sample_field)
-        alt_seq = '.' if not alt_seq else ','.join(alt_seq)
-        tmp_vcf = [chrom, start, r, ref_seq, alt_seq, '.', '.', info_field, format_field] + sample_fields
+                sample_fields.append(sample_field(gt, 'PASS', list(sbs_s['POLISHED_HAPLO']), list(sbs_s['CONSENSUS_MOTIF']), list(sbs_s['CONSENSUS_MOTIF_COPIES']), list(sbs_s['REFERENCE_MOTIF_COPIES']), list(sbs_s['COVERAGE_HAPLO'])))
+        ref_field = anchored(ref_anchor, ref_seq)
+        alt_field = ','.join(anchored(ref_anchor, x) for x in alt_seq) if alt_seq else '.'
+        tmp_vcf = [chrom, start, r, ref_field, alt_field, '.', '.', info_field(end, ref_motif, ref_copies, ref_len), FORMAT_FIELD] + sample_fields
         res_vcf.append(tmp_vcf)
     return res_vcf
 
 # Function to manage reference and alternative sequences - OK
 def manageSequence(sequences, alt, ref_seq):
+    """Return the phased GT of the haplotype sequences, adding new alleles to alt (0 = REF, i = alt[i-1])."""
     gt = []
     for seq in sequences:
-        # check if the same as the reference
+        seq = '' if is_missing(seq) else str(seq).upper()
         if seq == ref_seq:
             gt.append('0')
         else:
-            # if not reference, check if already in alt list
-            seq = 'N' if seq == '' else seq
-            if seq in alt:
-                gt.append(str(alt.index(seq)))
-            else:
+            if seq not in alt:
                 alt.append(seq)
-                gt.append(str(alt.index(seq) + 1))
+            gt.append(str(alt.index(seq) + 1))
     # then check for homozygous
     if len(gt) == 1:
         gt = gt + gt
@@ -590,35 +579,10 @@ def manageSequence(sequences, alt, ref_seq):
     return gt, alt
 
 # Function to write outputs - OK
-def writeOutputs_opt(df_vcf, vcf_file, all_samples, inBam):
-    # write header of vcf file
-    writeVCFheader(vcf_file, all_samples, inBam)
-    with open(vcf_file, mode='a') as file:
-        df_vcf.to_csv(file, header=True, index=False, sep='\t')
-    # then compress it
-    os.system('gzip %s' %(vcf_file))
-    # write sequence file
-    #df_seq.to_csv(seq_file, header=True, index=False, sep='\t', compression = 'gzip')
+def writeOutputs_opt(df_vcf, vcf_file, all_samples, inBam, sample_names = None):
+    names = sample_name_map(inBam, sample_names)
+    write_vcf(vcf_file, 'assembly', df_vcf.values.tolist(), [names.get(s, s) for s in all_samples], inBam[0])
     return
-
-# Function to write header of vcf file - OK
-def writeVCFheader(vcf_file, samples, inBam):
-    # open file
-    outf = open(vcf_file, 'w')
-    # write header
-    outf.write('##fileformat=VCFv4.2\n##INFO=<ID=REFERENCE_INFO,Number=2,Type=String,Description="Motif observed in the reference genome (GRCh38), and relative number of motif repetitions."\n##FORMAT=<ID=QC,Number=1,Type=String,Description="Quality summary of TREAT genotyping. PASS: passed quality filter. NO_ASSEMBLY: no assembled sequence available."\n##FORMAT=<ID=GT,Number=2,Type=String,Description="Phased genotype of the tandem repeats. H1_genotype | H2_genotype"\n##FORMAT=<ID=GT_LEN,Number=2,Type=Number,Description="Phased size of the tandem repeat genotypes. H1_size | H2_size"\n##FORMAT=<ID=MOTIF,Number=2,Type=String,Description="Phased consensus motif found in the sample. H1_motif | H2_motif"\n##FORMAT=<ID=CN,Number=2,Type=String,Description="Phased number of copies of the motif found in the sample. H1_copies | H2_copies"\n##FORMAT=<ID=CN_REF,Number=2,Type=String,Description="Phased estimation of the reference motif as found in the sample. H1_motif_ref | H2_motif_ref"\n##FORMAT=<ID=DP,Number=1,Type=String,Description="Phased depth found of the tandem repeat. H1_depth | H2_depth"\n')
-    # need to add the contig information
-    contig_info = '\n'.join([convert_sq_to_contig(x.rstrip())for x in os.popen('samtools view -H %s' %(inBam[0])) if '@SQ' in x])
-    outf.write('%s\n' %(contig_info))
-    outf.close()
-    return
-
-# Function to convert sequence to contig - OK
-def convert_sq_to_contig(sq_string):
-    match = re.match(r'@SQ\tSN:(\S+)\tLN:(\d+)', sq_string)
-    if not match:
-        raise ValueError("The input string does not match the expected format")
-    return f'##contig=<ID={match.group(1)},length={match.group(2)}>'
 
 # Function to find sequences of consecutive integers - OK
 def is_consecutive(numbers):

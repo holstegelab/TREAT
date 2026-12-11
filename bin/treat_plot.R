@@ -37,6 +37,7 @@
       if (length(unique(format)) >1){
         stop('!! Found multiple different formats. Aborting.')
       }
+      format = unique(format)
       # Identify the regions to be plotted
       all_regions = unique(vcf$ID)
       # The iterate over all regions
@@ -190,7 +191,14 @@
 
     # Function to extract reference sizes
     extractReference = function(vcf, r, vcf_info, format){
-      if (format == 'QC;GT;GT_LEN;MOTIF;CN;CN_REF;DP'){
+      if (format == 'GT:QC:GT_LEN:MOTIF:CN:CN_REF:DP'){
+        # reference information is in INFO: END, REF_MOTIF, REF_CN, REF_LEN
+        info = strsplit(vcf$INFO[which(vcf$ID == r)][1], ';')[[1]]
+        info_value = function(key){ x = sub(paste0('^', key, '='), '', info[startsWith(info, paste0(key, '='))]); if (length(x) == 0 || x == '.') NA else x }
+        ref_size = as.numeric(info_value('REF_LEN'))
+        ref_motif = info_value('REF_MOTIF')
+        ref_copies = info_value('REF_CN')
+      } else if (format == 'QC;GT;GT_LEN;MOTIF;CN;CN_REF;DP'){
         # get reference size
         ref_size = as.numeric(nchar(vcf$REF[which(vcf$ID == r)]))
         # then get reference info
@@ -216,7 +224,16 @@
       # take the transpose of this
       sub_trans = t(sub)
       # split columns
-      if (format == 'QC;GT;GT_LEN;MOTIF;CN;CN_REF;DP'){
+      if (format == 'GT:QC:GT_LEN:MOTIF:CN:CN_REF:DP'){
+        sub_trans_df = data.frame(str_split_fixed(sub_trans[, 1], ':', 7))
+        sub_trans_df$sample = rownames(sub_trans)
+        # rename columns
+        colnames(sub_trans_df) = c('genotype', 'qc', 'haplo', 'motifs', 'copies', 'copies_reference', 'coverage', 'sample')
+        # per-haplotype values are comma-separated: use the same H1|H2 representation as older VCFs
+        for (column in c('haplo', 'motifs', 'copies', 'copies_reference', 'coverage')){
+          sub_trans_df[[column]] = gsub(',', '|', sub_trans_df[[column]])
+        }
+      } else if (format == 'QC;GT;GT_LEN;MOTIF;CN;CN_REF;DP'){
         sub_trans_df = data.frame(str_split_fixed(sub_trans[, 1], ';', 7))
         sub_trans_df$sample = rownames(sub_trans)
         # rename columns
