@@ -33,7 +33,9 @@ dependencies:
   - python=3.6.15=hb7a2778_0_cpython
   - python_abi=3.6=2_cp36m
   - readline=8.2=h8228510_1
-  - samtools=1.15.1=h6899075_1
+  # newest samtools built on htslib 1.17: later htslib builds need OpenSSL 3, which python 3.6 cannot use.
+  # htslib 1.17 reads CRAM 3.0 and 3.1.
+  - samtools=1.18=hd87286a_0
   - setuptools=49.6.0=py36h5fab9bb_3
   - sqlite=3.46.0=h6d4b2fc_0
   - tk=8.6.13=noxft_h4845f30_101

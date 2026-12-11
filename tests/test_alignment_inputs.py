@@ -77,6 +77,20 @@ class AlignmentInputsTest(unittest.TestCase):
         self.assertEqual(inputs_otter[0], str(self.bam))
         self.assertTrue(inputs_otter[1].endswith('cram_extract/sampleB.bam'))
 
+    def test_cram_extraction_covers_otter_query(self):
+        # otter fetches "chr:<start - w>-<end + w>" with the 0-based BED start, read by htslib as 1-based:
+        # read_2 (0-based [150, 230)) ends on the extra base 229 and must reach otter
+        bed = self.root / 'targets.bed'
+        bed.write_text('chr4\t250\t270\n')
+        window = 20
+        otter_query = 'chr4:%s-%s' % (250 - window, 270 + window)
+        inputs_otter = assembly.prepareOtterInputs([str(self.cram)], str(bed), str(self.root), str(self.ref), window, 1)
+        with pysam.AlignmentFile(inputs_otter[0], 'rb') as extracted, pysam.AlignmentFile(str(self.bam), 'rb') as original:
+            got = [r.query_name for r in extracted.fetch(region=otter_query)]
+            expected = [r.query_name for r in original.fetch(region=otter_query)]
+        self.assertEqual(expected, ['read_2'])
+        self.assertEqual(got, expected)
+
     def test_read_based_extraction_from_cram(self):
         bed = self.root / 'tmp_bed.aa'
         bed.write_text('chr4\t40\t60\n')

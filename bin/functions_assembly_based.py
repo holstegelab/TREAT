@@ -269,8 +269,10 @@ def prepareOtterInputs(inBam, bed_dir, outDir, ref, windowAss, cpu):
         return list(inBam)
     extract_dir = '%s/cram_extract' %(outDir)
     os.makedirs(extract_dir, exist_ok=True)
-    # include the reads overlapping the flanks used by otter
-    bed_padded = padded_bed(bed_dir, '%s/targets_padded.bed' %(extract_dir), windowAss)
+    # include every read otter fetches for a region. otter queries "chr:start-end" built from the BED start
+    # (0-based) and end plus its offset (-o windowAss), and htslib reads that string as 1-based: the query
+    # covers 0-based [start - windowAss - 1, end + windowAss), one base more on the left than the padded BED
+    bed_padded = padded_bed(bed_dir, '%s/targets_padded.bed' %(extract_dir), windowAss + 1, windowAss)
     otter_inputs = []
     for x in inBam:
         if is_cram(x):

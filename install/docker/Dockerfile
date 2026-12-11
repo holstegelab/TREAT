@@ -7,21 +7,39 @@ WORKDIR /app
 # Copy the requirements file into the container
 COPY requirements.txt .
 
+# Debian 11 (the base of this image) has moved to archive.debian.org: use it for apt
+RUN sed -i -e 's|deb.debian.org|archive.debian.org|g' -e 's|security.debian.org|archive.debian.org|g' /etc/apt/sources.list && \
+        echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99archive
+
 # Install the dependencies
 RUN apt-get update && \
         apt-get install -y --no-install-recommends \
         curl \
+        ca-certificates \
+        bzip2 \
         gcc \
         build-essential \
         libffi-dev \
         libssl-dev \
         git \
-        samtools \
         zlib1g-dev \
+        libbz2-dev \
+        liblzma-dev \
+        libcurl4-openssl-dev \
+        libncurses5-dev \
         libpng-dev \
         && \
         pip install --no-cache-dir -r requirements.txt && \
         rm -rf /var/lib/apt/lists/*
+
+# Install samtools (with its bundled htslib) from source: the Debian package (1.11) cannot decode CRAM 3.1
+ARG SAMTOOLS_VERSION=1.22.1
+RUN curl -fsSL https://github.com/samtools/samtools/releases/download/${SAMTOOLS_VERSION}/samtools-${SAMTOOLS_VERSION}.tar.bz2 | tar -xj -C /tmp && \
+        cd /tmp/samtools-${SAMTOOLS_VERSION} && \
+        ./configure --prefix=/usr/local && \
+        make -j4 && make install && \
+        cd / && rm -rf /tmp/samtools-${SAMTOOLS_VERSION} && \
+        samtools --version
 
 # Install TRF
 RUN git clone https://github.com/Benson-Genomics-Lab/TRF.git /opt/TRF
@@ -43,8 +61,9 @@ RUN make
 # Make it system-wide available
 RUN cp build/otter /usr/local/bin/otter
 
-# Clone the TREAT GitHub repository
-RUN git clone https://github.com/holstegelab/treat.git /app/treat
+# Clone the TREAT GitHub repository (another branch: docker build --build-arg TREAT_BRANCH=<branch> ...)
+ARG TREAT_BRANCH=main
+RUN git clone --branch ${TREAT_BRANCH} https://github.com/holstegelab/treat.git /app/treat
 
 # Change working directory to the cloned repository
 WORKDIR /app/treat

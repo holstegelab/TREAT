@@ -77,14 +77,18 @@ def run(cmd):
     return result
 
 
-def padded_bed(bed_file, out_file, padding):
-    """Write a copy of a BED file with intervals extended by padding bases on each side."""
+def padded_bed(bed_file, out_file, left, right=None):
+    """Write a copy of a BED file with intervals extended by left bases before the start and right bases after the end.
+
+    right defaults to left.
+    """
+    right = left if right is None else right
     with open(bed_file) as inp, open(out_file, 'w') as out:
         for line in inp:
             fields = line.rstrip('\n').split('\t')
             if len(fields) < 3 or line.startswith('#'):
                 continue
-            out.write('%s\t%s\t%s\n' % (fields[0], max(0, int(fields[1]) - padding), int(fields[2]) + padding))
+            out.write('%s\t%s\t%s\n' % (fields[0], max(0, int(fields[1]) - left), int(fields[2]) + right))
     return out_file
 
 
