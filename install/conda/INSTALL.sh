@@ -9,9 +9,8 @@ conda env create -f treat.yml
 echo "**** TREAT successfully installed"
 
 echo "**** Activating TREAT environment"
-conda init bash
-source ~/.bash_profile
-conda activate newtreat
+eval "$(conda shell.bash hook)"
+conda activate treat
 
 chmod +x ../../bin/TREAT.py
 
@@ -23,7 +22,6 @@ cd otter/include/WFA2-lib
 make clean setup lib_wfa
 cd ../../
 mkdir build
-make packages
 make
 cd ..
 
