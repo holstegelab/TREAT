@@ -13,6 +13,7 @@ print("**********************************************\n")
 # Libraries
 import argparse
 import os
+import subprocess
 import sys
 ###########################################################
 
@@ -268,5 +269,7 @@ if RUN == True:
         main_script = '%s/%s --analysis %s --vcf %s --outDir %s --outName %s --region %s --madThr %s --labels %s --cpu %s --known %s --covariate %s' %(main_path, script_path, arguments[0], arguments[1], arguments[2], arguments[3], arguments[4], arguments[5], arguments[6], arguments[7], arguments[8], arguments[9])
     elif script_path == 'treat_plot.R':
         main_script = 'Rscript %s/%s --vcf %s --out %s --outname %s --region %s --plotformat %s --customColors %s --path %s --type %s' %(main_path, script_path, arguments[0], arguments[1], arguments[2], arguments[3], arguments[4], arguments[5], main_path, arguments[6])
-    os.system(main_script)
+    # print the messages above before the output of the script, and exit with its exit code, so that a failed run is reported as failed
+    sys.stdout.flush()
+    sys.exit(subprocess.call(main_script, shell = True))
 ###########################################################

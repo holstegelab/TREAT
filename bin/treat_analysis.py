@@ -58,16 +58,17 @@ args = parser.parse_args()
 # Functions
 # Function to check output directory
 def checkOutDir(out_dir):
-    if os.path.exists(out_dir):
+    if os.path.isdir(out_dir):
         print('** Output directory exists: will output files there.')
         return out_dir
-    elif os.path.exists(os.path.dirname(out_dir)):
-        print('** Output directory does not exist. Will create and output there.')
-        os.system('mkdir %s' %(out_dir))
-        return out_dir
-    else:
-        print('!! Output directory does not exists and cannot be created. Please check. Exiting.')
+    try:
+        # also creates missing parent directories, and works for a bare name such as 'outlier'
+        os.makedirs(out_dir)
+    except OSError as error:
+        print('!! Output directory does not exist and cannot be created (%s). Please check. Exiting.' %(error))
         sys.exit(1)
+    print('** Output directory does not exist. Created it and will output there.')
+    return out_dir
 
 # Function to check input vcf
 def checkVCF(inp_vcf):
@@ -135,7 +136,8 @@ def checkLabels(labels):
 
 # Function to read (if submitted) file with known TR boundaries
 def known_boundaries(known):
-    if known == 'None':
+    # -k is optional: TREAT.py passes 'none' when it is not given
+    if known is None or str(known).strip().lower() in ('', 'none'):
         print("** No file with known TR boundaries submitted.")
         return 'none'
     elif os.path.exists(known):
@@ -204,10 +206,11 @@ def outlier_analysis(inp_vcf, region, madThr, cpu, out_dir, out_name, known):
                         writeToFile(res_short, fout, 'SHORT', id, sample_names)
                         writeToFile(res_long, fout, 'LONG', id, sample_names)
                         writeToFile(res_join, fout, 'JOIN', id, sample_names)
-                        # check allele size boundaries
-                        short_boundaries = checkBoundary(short_alleles, sample_names, id, known_boun, 'SHORT', out_dir, out_name_bou)
-                        long_boundaries = checkBoundary(long_alleles, sample_names, id, known_boun, 'LONG', out_dir, out_name_bou)
-                        joint_boundaries = checkBoundary(join_alleles, sample_names, id, known_boun, 'JOINT', out_dir, out_name_bou)
+                        # check allele size boundaries, only when a file with known boundaries was given
+                        if isinstance(known_boun, pd.DataFrame):
+                            short_boundaries = checkBoundary(short_alleles, sample_names, id, known_boun, 'SHORT', out_dir, out_name_bou)
+                            long_boundaries = checkBoundary(long_alleles, sample_names, id, known_boun, 'LONG', out_dir, out_name_bou)
+                            joint_boundaries = checkBoundary(join_alleles, sample_names, id, known_boun, 'JOINT', out_dir, out_name_bou)
                     else:
                         pass
     fout.close()
