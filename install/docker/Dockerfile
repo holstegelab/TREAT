@@ -19,6 +19,8 @@ RUN apt-get update && \
         bzip2 \
         gcc \
         build-essential \
+        autoconf \
+        automake \
         libffi-dev \
         libssl-dev \
         git \
@@ -45,7 +47,7 @@ RUN curl -fsSL https://github.com/samtools/samtools/releases/download/${SAMTOOLS
 RUN git clone https://github.com/Benson-Genomics-Lab/TRF.git /opt/TRF
 # Set up build directory
 WORKDIR /opt/TRF/build
-# Configure and build TRF
+# Configure and build TRF (autoconf/automake: git checkout timestamps make the build regenerate its autotools files)
 RUN ../configure && make
 # Make it system-wide available
 RUN cp src/trf /usr/local/bin/trf
