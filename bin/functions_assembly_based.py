@@ -282,6 +282,15 @@ def prepareOtterInputs(inBam, bed_dir, outDir, ref, windowAss, cpu):
             otter_inputs.append(x)
     return otter_inputs
 
+# Open the reference once before the parallel steps: pyfaidx rebuilds an index (.fai) older than the FASTA,
+# and parallel workers rebuilding the same index at the same time fail
+def prepareReference(ref):
+    try:
+        pyfaidx.Fasta(ref).close()
+    except (IOError, OSError, pyfaidx.FastaIndexingError) as error:
+        raise ValueError('Cannot read or index the reference %s: %s\nThe index (.fai) is rebuilt when it is older than the FASTA: '
+                         'make sure it can be written, or recreate it with samtools faidx.' %(ref, error))
+
 # Measure the distance in the reference genome - OK
 def measureDistance_reference_opt(x, ref, w):
     distances = []

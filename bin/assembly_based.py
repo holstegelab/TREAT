@@ -26,6 +26,7 @@ except ValueError as error:
     sys.exit('!!! %s\nExecution halted.' % error)
 try:
     bed = resolveChromosomes(bed, inBam, ref, bed_dir)
+    prepareReference(ref)
 except ValueError as error:
     sys.exit('!!! %s\nExecution halted.' % error)
 

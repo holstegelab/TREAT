@@ -1,138 +1,43 @@
+#!/bin/bash
 ################################################
+# Example commands to run TREAT with the Docker image, on the test data of this repository.
+# Build the image first (see README.md), then run this script from the TREAT folder:
+#   bash install/docker/docker_run.sh /path/to/GRCh38_full_analysis_set_plus_decoy_hla.fa
+# The reference must be indexed (.fai). The test data are aligned to GRCh38_full_analysis_set_plus_decoy_hla.fa,
+# available from https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/technical/reference/GRCh38_reference_genome/
+# If docker needs root on your system, run the script with sudo.
 ################################################
-# This script contains example scripts to run TREAT from the docker environment.
-# You can comment/uncomment lines depending on the script of interest.
-################################################
-################################################
+set -euo pipefail
 
-# Set up variables for running
-# Assembly-based analysis
-INPUT_BAM=/root/TREAT/data/test_data/HPC_example/
-INPUT_BED=/root/TREAT/data/test_data/example.bed
-REFERENCE=/root/TREAT/data/GRCh38_full_analysis_set_plus_decoy_hla.fa
-OUTPUT_ASM=/root/TREAT/data/TREAT_assembly
+REFERENCE=$(realpath "${1:?usage: bash install/docker/docker_run.sh /path/to/reference.fa}")
+IMAGE=${IMAGE:-treat}
 
-# Read-based analysis
-OUTPUT_READS=/root/TREAT/data/TREAT_reads
+# Folders mounted in the container: test data as /data, the reference folder as /ref, the output folder as /out
+DATA=$(realpath test_data)
+OUTPUT=$(realpath -m docker_test_output)
+mkdir -p "${OUTPUT}"
+MOUNTS="-v ${DATA}:/data -v $(dirname "${REFERENCE}"):/ref -v ${OUTPUT}:/out"
+REF=/ref/$(basename "${REFERENCE}")
+BED=/data/RFC1_TR_example.bed
 
-# Outlier analysis
-VCF_ASM=/root/TREAT/data/TREAT_assembly/sample.vcf.gz
-VCF_READS=/root/TREAT/data/TREAT_reads/sample.vcf.gz
-OUTPUT_ANALYSIS_ASM=/root/TREAT/data/outlierAnalysis_Assembly
-OUTPUT_ANALYSIS_READS=/root/TREAT/data/outlierAnalysis_Reads
-KNOWN_BOUNDARIES=/root/TREAT/data/test_data/HPC_example/known_boundaries.txt
+# Assembly-based genotyping of all BAM files in test_data
+docker run --rm ${MOUNTS} ${IMAGE} \
+        assembly -b ${BED} -i /data -r ${REF} -o /out/assembly
+
+# Read-based genotyping of 2 BAM files
+docker run --rm ${MOUNTS} ${IMAGE} \
+        reads -b ${BED} -i /data/HG002.bam,/data/HG005.bam -r ${REF} -o /out/reads
+
+# Outlier analysis, with known allele size boundaries
+docker run --rm ${MOUNTS} ${IMAGE} \
+        analysis -a outlier -v /out/assembly/sample.vcf.gz -r all -k /data/known_boundaries.txt -o /out/outlier
 
 # Case-control analysis
-OUTPUT_ANALYSIS_CC_ASM=/root/TREAT/data/CaseControlAnalysis_Assembly
-OUTPUT_ANALYSIS_CC_READS=/root/TREAT/data/CaseControlAnalysis_Reads
-CC_LABELS=/root/TREAT/data/test_data/HPC_example/case_control_labels.txt
+docker run --rm ${MOUNTS} ${IMAGE} \
+        analysis -a case-control -v /out/assembly/sample.vcf.gz -r all -l /data/case_control_labels.txt -o /out/case_control
 
 # Plot
-OUTPUT_PLOT_ASM=/root/TREAT/data/Plot_Assembly
-OUTPUT_PLOT_READS=/root/TREAT/data/Plot_Reads
+docker run --rm ${MOUNTS} ${IMAGE} \
+        plot -v /out/assembly/sample.vcf.gz -r all -o /out/plot
 
-###############################################
-###############################################
-# Commands for running
-
-# TREAT assembly based analysis command
-docker run -it --rm \
-        -v ${INPUT_BAM}:/run_input.bam \
-        -v ${INPUT_BAM}.bai:/run_input.bam.bai \
-        -v ${INPUT_BED}:/run_input.bed \
-        -v ${REFERENCE}:/run_input_ref.fa \
-        -v ${REFERENCE}.fai:/run_input_ref.fa.fai \
-        -v ${OUTPUT_ASM}:/run_outfolder \
-        treat \
-        assembly \
-        -i /run_input.bam \
-        -b /run_input.bed \
-        -r /run_input_ref.fa \
-        -o /run_outfolder
-
-# TREAT read based analysis command
-docker run -it --rm \
-        -v ${INPUT_BAM}:/run_input.bam \
-        -v ${INPUT_BAM}.bai:/run_input.bam.bai \
-        -v ${INPUT_BED}:/run_input.bed \
-        -v ${REFERENCE}:/run_input_ref.fa \
-        -v ${REFERENCE}.fai:/run_input_ref.fa.fai \
-        -v ${OUTPUT_READS}:/run_outfolder \
-        treat \
-        reads \
-        -i /run_input.bam \
-        -b /run_input.bed \
-        -r /run_input_ref.fa \
-        -o /run_outfolder
-
-# TREAT outlier analysis command based on Assembly output
-docker run -it --rm \
-        -v ${INPUT_BED}:/run_input.bed \
-        -v ${OUTPUT_ANALYSIS_ASM}:/run_outfolder \
-        -v ${VCF_ASM}:/run_input.vcf.gz \
-        -v ${KNOWN_BOUNDARIES}:/run_known_boundaries.txt \
-        treat \
-        analysis \
-        -a outlier \
-        -v /run_input.vcf.gz \
-        -o /run_outfolder \
-        -k /run_known_boundaries.txt
-
-# TREAT outlier analysis command based on Reads output
-docker run -it --rm \
-        -v ${INPUT_BED}:/run_input.bed \
-        -v ${OUTPUT_ANALYSIS_READS}:/run_outfolder \
-        -v ${VCF_READS}:/run_input.vcf.gz \
-        -v ${KNOWN_BOUNDARIES}:/run_known_boundaries.txt \
-        treat \
-        analysis \
-        -a outlier \
-        -v /run_input.vcf.gz \
-        -o /run_outfolder \
-        -k /run_known_boundaries.txt
-
-# TREAT case-control analysis command based on Assembly output
-docker run -it --rm \
-        -v ${INPUT_BED}:/run_input.bed \
-        -v ${OUTPUT_ANALYSIS_CC_ASM}:/run_outfolder_cc \
-        -v ${VCF_ASM}:/run_input.vcf.gz \
-        -v ${CC_LABELS}:/run_input_labels.txt \
-        treat \
-        analysis \
-        -a case-control \
-        -v /run_input.vcf.gz \
-        -l /run_input_labels.txt \
-        -o /run_outfolder_cc
-
-# TREAT case-control analysis command based on Reads output
-docker run -it --rm \
-        -v ${INPUT_BED}:/run_input.bed \
-        -v ${OUTPUT_ANALYSIS_CC_READS}:/run_outfolder_cc \
-        -v ${VCF_READS}:/run_input.vcf.gz \
-        -v ${CC_LABELS}:/run_input_labels.txt \
-        treat \
-        analysis \
-        -a case-control \
-        -v /run_input.vcf.gz \
-        -l /run_input_labels.txt \
-        -o /run_outfolder_cc
-
-# TREAT plot command based on Assembly output
-docker run -it --rm \
-        -v ${OUTPUT_PLOT_ASM}:/run_outfolder_plot \
-        -v ${VCF_ASM}:/run_input.vcf.gz \
-        treat \
-        plot \
-        -v /run_input.vcf.gz \
-        -r all \
-        -o /run_outfolder_plot
-
-# TREAT plot command based on Reads output
-docker run -it --rm \
-        -v ${OUTPUT_PLOT_READS}:/run_outfolder_plot \
-        -v ${VCF_READS}:/run_input.vcf.gz \
-        treat \
-        plot \
-        -v /run_input.vcf.gz \
-        -r all \
-        -o /run_outfolder_plot
+echo "Outputs are in ${OUTPUT}"
