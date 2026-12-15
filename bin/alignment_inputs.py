@@ -96,9 +96,11 @@ def extract_targets(path, bed_file, out_dir, ref, threads=1):
     """Extract the reads of an alignment file (BAM or CRAM) overlapping bed_file into an indexed temporary BAM.
 
     The temporary BAM is out_dir/<sample>.bam, so that downstream file and sample names do not change.
+    The file is read from start to end: with -M (the multi-region iterator), samtools 1.22.1 dropped reads
+    from a CRAM file (GitHub issue #8).
     """
     os.makedirs(out_dir, exist_ok=True)
     out_bam = os.path.join(out_dir, sample_name(path) + '.bam')
-    run(['samtools', 'view', '-b', '-M', '-L', bed_file, '-T', ref, '-@', str(threads), '-o', out_bam, path])
+    run(['samtools', 'view', '-b', '-L', bed_file, '-T', ref, '-@', str(threads), '-o', out_bam, path])
     run(['samtools', 'index', out_bam])
     return out_bam

@@ -181,16 +181,25 @@ def extractRead(bam_dir, bed_dir, out_dir, cpu, count_reg, ref):
     split_beds = splitBed(bed_dir, cpu, out_dir, count_reg)
     # make list of temporary outputs
     temp_bams = []
+    extract_dir = '%s/cram_extract' %(out_dir)
     for bam in bam_dir:
         # define temporary name: always a BAM, named after the sample (BAM or CRAM input)
         temp_name = 'tmp_' + sample_name(bam) + '.bam'
+        # CRAM: read the file once, from start to end, into a BAM with the reads of all target regions.
+        # The extraction per chunk below uses samtools' multi-region iterator (-M), which dropped reads from CRAM files (GitHub issue #8)
+        source = extract_targets(bam, bed_dir, extract_dir, ref, cpu) if is_cram(bam) else bam
         # define command to extract in MP for each of the splitted bed files
         pool = multiprocessing.Pool(processes=cpu)
-        extract_fun = partial(samtoolsExtract, bam = bam, out_dir = out_dir, temp_name = temp_name, ref = ref)
+        extract_fun = partial(samtoolsExtract, bam = source, out_dir = out_dir, temp_name = temp_name, ref = ref)
         extract_results = pool.map(extract_fun, split_beds)
         pool.close()
+        if source != bam:
+            os.remove(source)
+            os.remove(source + '.bai')
         # append temporary names
         temp_bams.extend(extract_results)
+    if os.path.isdir(extract_dir):
+        os.rmdir(extract_dir)
     return temp_bams, split_beds
 
 # Check how many intervals a sequence is included in

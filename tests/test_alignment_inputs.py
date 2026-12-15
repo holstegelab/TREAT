@@ -91,6 +91,24 @@ class AlignmentInputsTest(unittest.TestCase):
         self.assertEqual(expected, ['read_2'])
         self.assertEqual(got, expected)
 
+    def test_read_based_extract_read_cram_equals_bam(self):
+        bed = self.root / 'regions.bed'
+        bed.write_text('chr4\t40\t60\nchr4\t160\t170\nchr4\t320\t330\n')
+        names = {}
+        for label, path in (('bam', self.bam), ('cram', self.cram)):
+            out_dir = self.root / ('reads_' + label)
+            out_dir.mkdir()
+            temp_bams, _ = reads.extractRead([str(path)], str(bed), str(out_dir), 2, 3, str(self.ref))
+            got = set()
+            for temp in temp_bams:
+                with pysam.AlignmentFile(temp, 'rb') as handle:
+                    got.update(r.query_name for r in handle)
+            names[label] = got
+            # the full-file extraction of the CRAM is removed once the chunks are extracted
+            self.assertFalse((out_dir / 'cram_extract').exists())
+        self.assertEqual(names['bam'], {'read_0', 'read_1', 'read_2', 'read_3'})
+        self.assertEqual(names['cram'], names['bam'])
+
     def test_read_based_extraction_from_cram(self):
         bed = self.root / 'tmp_bed.aa'
         bed.write_text('chr4\t40\t60\n')
