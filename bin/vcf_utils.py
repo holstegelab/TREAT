@@ -19,6 +19,8 @@ import re
 
 import pysam
 
+from alignment_inputs import sample_name
+
 FORMAT_KEYS = ['GT', 'QC', 'GT_LEN', 'MOTIF', 'CN', 'CN_REF', 'DP']
 FORMAT_FIELD = ':'.join(FORMAT_KEYS)
 # Formats written by TREAT before the VCF was made standard-conforming.
@@ -116,7 +118,7 @@ def parse_region(region):
 
 def sample_name_map(inBam, sample_names):
     """Map BAM-derived sample names to user-provided names (comma-separated, BAM order)."""
-    bam_names = [os.path.basename(b).replace('.bam', '') for b in inBam]
+    bam_names = [sample_name(b) for b in inBam]
     if is_missing(sample_names):
         return {n: n for n in bam_names}
     names = [x.strip() for x in str(sample_names).split(',')]

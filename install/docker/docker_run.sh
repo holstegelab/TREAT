@@ -28,6 +28,10 @@ docker run --rm ${MOUNTS} ${IMAGE} \
 docker run --rm ${MOUNTS} ${IMAGE} \
         reads -b ${BED} -i /data/HG002.bam,/data/HG005.bam -r ${REF} -o /out/reads
 
+# Assembly-based genotyping of CRAM files
+docker run --rm ${MOUNTS} ${IMAGE} \
+        assembly -b ${BED} -i /data/cram/HG002.cram,/data/cram/HG005.cram -r ${REF} -o /out/assembly_cram
+
 # Outlier analysis, with known allele size boundaries
 docker run --rm ${MOUNTS} ${IMAGE} \
         analysis -a outlier -v /out/assembly/sample.vcf.gz -r all -k /data/known_boundaries.txt -o /out/outlier
