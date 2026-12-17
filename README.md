@@ -230,3 +230,6 @@ docker run --rm -v $PWD/test_data:/data -v /path/to/reference_folder:/ref -v $PW
 
 ### treat_application folder
 The `treat_application` folder contains several sub-folders related to the different projects from our group in which **TREAT** was used. Each sub-folder contains additional scripts and downstream analysis scripts that were used. Please look at the README in the specific sub-folders for additional information.
+
+## License
+**TREAT** is released under the [MIT license](LICENSE). Tools used by **TREAT** have their own licenses, for example [otter](https://github.com/holstegelab/otter) (MIT), [samtools](https://www.htslib.org) (MIT/BSD) and [TRF](https://github.com/Benson-Genomics-Lab/TRF) (AGPL-3.0).
